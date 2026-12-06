@@ -1,0 +1,261 @@
+# Snake DQN — 16×16 from scratch · NumPy & PyTorch
+
+Double DQN plays a 16×16 snake with a hand-written convolutional network. No gym, no stable-baselines, no framework magic — the environment, the backprop, the trainer and the three tkinter windows are all written from scratch. Two interchangeable backends (hand-written NumPy, or PyTorch/GPU) share the same checkpoint format.
+
+EN | [中文](#中文)
+
+## English
+
+### Highlights
+
+| | |
+| --- | --- |
+| **Environment** | 16×16, start length 5, food +1, poison −3 (dies below 3), fully deterministic and seedable (`env.py`) |
+| **Networks** | 3-conv CNN `16→64→pool→32→2048→fc256→4` (553,908 params) and MLP `14-32-40-32-24-4` (4,004 params) |
+| **Algorithm** | Double DQN, replay 50k, batch 64, target sync every 500 grad steps, Huber loss, global-norm clip 10, ε 1.0→0.05, optional n-step |
+| **Backends** | hand-written NumPy backprop **or** PyTorch (CPU/CUDA/DirectML) — same weights, verified numerically identical (Q diff 4.4e-6) |
+| **UI** | live training window (resizable board), separate score-curve window, separate cause-of-death table, snapshot/resume |
+| **Verification** | 56 assertions (`sanity.py`) + 12 end-to-end gates (`accept.py`), including "weights are backend-interchangeable" and "resume keeps ε" |
+
+### Results (measured on 8-core CPU, no GPU)
+
+| Setup | Best greedy eval | 60-episode mean |
+| --- | --- | --- |
+| 14-dim observation, MLP | 28.30 | 25.1 |
+| **39-dim** (14 + 5×5 local view) | **33.05** | **31.3** |
+| BFS heuristic (no learning, reference) | — | **72.3** |
+
+The DQN plateaus around 25–31 fruits because **95% of deaths are self-traps it cannot see** — the 14-dim observation encodes only 2 cells ahead. A non-learning BFS agent scores 72.3 on the same rewards, so the reward function is not the bottleneck. Full 8-part experiment log: [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
+
+### Quick start
+
+```bash
+git clone https://github.com/python-st/snake-ai.git
+cd snake-ai
+pip install numpy pillow            # required
+pip install torch tensorboard       # optional: GPU/CPU training backend + curves
+
+python sanity.py                    # 56 correctness assertions
+python accept.py                    # 12 end-to-end gates
+
+python train.py --policy cnn3 --steps 200000 --out runs/dqn   # train
+python watch_train.py --fresh                                  # live training UI
+python play.py --model runs/dqn/best.npz                       # watch / play yourself
+python render.py --model runs/dqn/best.npz --out demo.gif      # export a GIF
+```
+
+### Network
+
+```
+input 4 × 16 × 16            channels: body / head / food / poison
+  conv3×3 16ch  → ReLU
+  conv3×3 64ch  → ReLU
+  maxpool 2×2   → 8 × 8 × 64
+  conv3×3 32ch  → ReLU        → 8 × 8 × 32 = 2048
+  flatten 2048  → Linear 256 → ReLU → Linear 4      (Q values, no softmax)
+```
+
+`--policy mlp` keeps the 14-dim vector network; `--policy cnn3 --backend torch --device cuda` runs the same CNN on a GPU.
+Measured end-to-end speed: NumPy 5.3 steps/s, torch-CPU 15.9 steps/s, MLP ~700–1200 steps/s.
+
+### Observations
+
+| mode | shape | notes |
+| --- | --- | --- |
+| `vector` (default for MLP) | 14 | danger straight/right/left at 1 and 2 cells, heading one-hot, food direction |
+| `vector_poison` (`--obs-poison`) | 18 | the 14 above + poison direction — poison is otherwise invisible |
+| `grid` (CNN) | 4×16×16 | body / head / food / poison planes |
+
+### Rewards
+
+| event | value | flag |
+| --- | --- | --- |
+| eat food | +5 | `--r-food` |
+| new length record *this episode* | +8 | `--r-record` |
+| step closer to food | +0.5 / cell | `--r-approach` |
+| step closer to poison | −0.1 / cell | `--r-poison-approach` |
+| eat poison | −3 | `--r-poison` |
+| die to wall / poison shrink | −3 | `--r-death` |
+| die to yourself | −5 | `--r-death-self` |
+| die with score ≥ 85% of best | +15% of best | `--r-best-ratio` / `--r-best-gain` |
+
+`--reward-scheme ref` enables an alternative inspired by the Apache-2.0 project below (death penalty scaled by snake length, food scaled by length, symmetric distance shaping). It measured **worse** here (22.2 vs 25.6) — see [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
+
+### TensorBoard
+
+```bash
+python train.py --policy cnn3 --tb --out runs/tb
+tensorboard --logdir runs/tb
+```
+Scalars: `train/{loss,grad_norm,mean_q,score100,epsilon,sps}` and `eval/{score,max_score,length,death_wall,death_self,death_poison,trunc}`. CSV and PNG curves are still written.
+
+### Live UI
+
+Three windows: resizable game board (scales with the window, never distorts), a separate score-curve window (y-axis fixed 0–255 or auto, toggle with `Y`), and a separate cause-of-death table. The head shows its facing direction via a pupil; the body is a head-to-tail gradient. Closing the app saves weights **and** the ε schedule, so the next launch continues instead of restarting from ε=1.0.
+
+### Build a standalone exe
+
+```bash
+python -m PyInstaller --noconfirm --clean --onedir --name SnakeAI \
+  --exclude-module torch --exclude-module torch_net --exclude-module matplotlib \
+  --paths . app.py
+SnakeAI.exe watch                 # GUI (NumPy backend)
+SnakeAI.exe play --model runs/live/live.npz
+SnakeAI.exe render --model runs/live/live.npz --out demo.gif
+```
+Output: `dist/SnakeAI/` (~75 MB, exe 5 MB). The packaged build uses the NumPy backend; use the source for GPU.
+
+### Files
+
+| file | role |
+| --- | --- |
+| `env.py` | 16×16 snake env: rules, rewards, 14/18-dim vector and 4×16×16 grid observations |
+| `cnn.py` | hand-written conv/pool/dense with manual backprop (`CNN`, `CNN3`) |
+| `nn.py` | MLP + Adam + global-norm clipping |
+| `torch_net.py` | optional PyTorch backend, structure-identical to `cnn.CNN3` |
+| `agent.py` | Double DQN: replay, n-step, target net, checkpointing |
+| `loader.py` | rebuild net+env from a checkpoint's spec |
+| `train.py` / `watch_train.py` / `play.py` / `render.py` | headless training / live UI / viewer / GIF export |
+| `sanity.py` / `accept.py` | unit assertions / end-to-end acceptance gates |
+| `baseline_bfs.py` | non-learning BFS reference (the 72.3 benchmark) |
+| `app.py` | single entry point used by the exe |
+| `_ast_hash.py` / `_death_analysis.py` / `_autopsy.py` | dev-only diagnostics: comment-only-change verification, death analysis, score distribution |
+
+### License and attribution
+
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 python-st.
+
+Packaging note: the exe bundles NumPy (BSD-3), Pillow (MIT-CMU) and Tcl/Tk, so their notices must ship with binaries — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Inspired by [linyiLYi/snake-ai](https://github.com/linyiLYi/snake-ai) (**Apache-2.0**) for project structure and reward ideas. **No code was copied** — every module here was written from scratch, so no Apache-2.0 notice is required. If you do reuse any of its code, keep its license header and add attribution.
+
+---
+
+## 中文
+
+### 这是什么
+
+一个从零写的 16×16 贪吃蛇 Double DQN：环境、反向传播、训练循环、三个 tkinter 窗口全部手写，不依赖 gym / stable-baselines。网络有两套可互换后端（手写 NumPy 或 PyTorch，可上 GPU），**权重文件通用**。
+
+### 亮点
+
+| | |
+| --- | --- |
+| **环境** | 16×16，初始长度 5，果子 +1 格，毒果 −3 格（缩完 <3 死），可设种子复现（`env.py`） |
+| **网络** | 三层卷积 `16→64→池化→32→展平 2048→fc256→4`（553,908 参数）；另保留 MLP `14-32-40-32-24-4`（4,004 参数） |
+| **算法** | Double DQN，回放池 5 万，batch 64，目标网络每 500 梯度步同步，Huber 损失，全局范数裁剪 10，ε 1.0→0.05，可选 n 步回报 |
+| **后端** | 手写 NumPy 反向传播 **或** PyTorch（CPU/CUDA/DirectML），同权重数值等价（Q 值差 4.4e-6） |
+| **界面** | 实时训练窗口（棋盘随窗口缩放）、独立得分曲线窗口、独立死因统计表、断点续训 |
+| **验证** | 56 条单元断言（`sanity.py`）+ 12 项端到端验收（`accept.py`），包含"后端权重互通"和"续训 ε 不回落" |
+
+### 实测成绩（8 核 CPU，无 GPU）
+
+| 配置 | 训练期评估最佳 | 60 局均值 |
+| --- | --- | --- |
+| 14 维观测 + MLP | 28.30 | 25.1 |
+| **39 维**（14 + 5×5 局部视野） | **33.05** | **31.3** |
+| BFS 启发式（不学习，参照系） | — | **72.3** |
+
+卡在 25~31 个果子的原因是**95% 的死法是被自己围死，而 14 维观测只看得到眼前 2 格**。同一套奖励下不学习的 BFS 能拿 72.3，所以瓶颈不在奖励，在观测。完整 8 组实验记录：[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
+
+### 快速开始
+
+```bash
+git clone https://github.com/python-st/snake-ai.git
+cd snake-ai
+pip install numpy pillow            # 必需
+pip install torch tensorboard       # 可选：GPU/CPU 训练后端 + 曲线
+
+python sanity.py                    # 56 条正确性断言
+python accept.py                    # 12 项端到端验收
+
+python train.py --policy cnn3 --steps 200000 --out runs/dqn   # 训练
+python watch_train.py --fresh                                  # 实时训练界面
+python play.py --model runs/dqn/best.npz                       # 观看 / 自己玩
+python render.py --model runs/dqn/best.npz --out demo.gif      # 导出 GIF
+```
+
+### 网络结构
+
+```
+输入 4 × 16 × 16            通道: 蛇身 / 蛇头 / 果子 / 毒果
+  conv3×3 16 通道 → ReLU
+  conv3×3 64 通道 → ReLU
+  maxpool 2×2     → 8 × 8 × 64
+  conv3×3 32 通道 → ReLU     → 8 × 8 × 32 = 2048
+  展平 2048 → 全连接 256 → ReLU → 全连接 4   (Q 值, 不加 softmax)
+```
+
+`--policy mlp` 保留 14 维向量网络；`--policy cnn3 --backend torch --device cuda` 把同一个卷积网络放到 GPU 上。
+实测速度：NumPy 5.3 步/秒，torch-CPU 15.9 步/秒，MLP 约 700~1200 步/秒。
+
+### 观测
+
+| 模式 | 形状 | 说明 |
+| --- | --- | --- |
+| `vector`（MLP 默认） | 14 | 直/右/左 前 1 格与 2 格危险、朝向 one-hot、果子方向 |
+| `vector_poison`（`--obs-poison`） | 18 | 上面 14 位 + 毒果方向（否则毒果不可见） |
+| `grid`（CNN） | 4×16×16 | 蛇身/蛇头/果子/毒果 四个平面 |
+
+### 奖励
+
+| 事件 | 值 | 参数 |
+| --- | --- | --- |
+| 吃到果子 | +5 | `--r-food` |
+| 长度突破本局纪录 | +8 | `--r-record` |
+| 靠近好果子 | +0.5/格 | `--r-approach` |
+| 靠近坏果子 | −0.1/格 | `--r-poison-approach` |
+| 吃毒果本体 | −3 | `--r-poison` |
+| 撞墙 / 毒果缩死 | −3 | `--r-death` |
+| 撞自己 | −5 | `--r-death-self` |
+| 死亡时成绩 ≥ 历史最高 85% | +历史最高 × 15% | `--r-best-ratio` / `--r-best-gain` |
+
+`--reward-scheme ref` 可切换到借鉴参考项目的方案（死亡惩罚随蛇长缩放、果子随蛇长增值、距离塑形对称）。实测在这套设定里**更差**（22.2 vs 25.6），详见 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
+
+### TensorBoard
+
+```bash
+python train.py --policy cnn3 --tb --out runs/tb
+tensorboard --logdir runs/tb
+```
+标量：`train/{loss,grad_norm,mean_q,score100,epsilon,sps}` 与 `eval/{score,max_score,length,death_wall,death_self,death_poison,trunc}`；同时仍写 CSV 与 PNG 曲线。
+
+### 实时界面
+
+三个窗口：可缩放棋盘（随窗口自适应、不变形）、独立的得分曲线窗口（纵轴固定 0~255 或自适应，按 `Y` 切换）、独立的死因统计表。蛇头用瞳孔指示朝向，蛇身从头到尾渐变。关闭时同时保存权重**和 ε 调度**，下次启动接着练，不会退回 ε=1.0 重新开始。
+
+### 打包 exe
+
+```bash
+python -m PyInstaller --noconfirm --clean --onedir --name SnakeAI \
+  --exclude-module torch --exclude-module torch_net --exclude-module matplotlib \
+  --paths . app.py
+SnakeAI.exe watch                 # 训练界面（NumPy 后端）
+SnakeAI.exe play --model runs/live/live.npz
+SnakeAI.exe render --model runs/live/live.npz --out demo.gif
+```
+产物在 `dist/SnakeAI/`（约 75 MB，主 exe 5 MB）。打包版走 NumPy 后端；要 GPU 请从源码运行。
+
+### 文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `env.py` | 16×16 环境：规则、奖励、14/18 维向量与 4×16×16 网格观测 |
+| `cnn.py` | 手写卷积/池化/全连接及反向传播（`CNN`、`CNN3`） |
+| `nn.py` | MLP + Adam + 全局范数裁剪 |
+| `torch_net.py` | 可选 PyTorch 后端，与 `cnn.CNN3` 结构完全一致 |
+| `agent.py` | Double DQN：回放池、n 步回报、目标网络、存档 |
+| `loader.py` | 按权重里的 spec 重建网络与环境 |
+| `train.py` / `watch_train.py` / `play.py` / `render.py` | 无界面训练 / 实时界面 / 观看 / 导出 GIF |
+| `sanity.py` / `accept.py` | 单元断言 / 端到端验收 |
+| `baseline_bfs.py` | 不学习的最短路参照（那个 72.3） |
+| `app.py` | 打包用的统一入口 |
+| `_ast_hash.py` / `_death_analysis.py` / `_autopsy.py` | 开发用诊断脚本：注释改动校验、死法分析、分数分布 |
+
+### 许可与致谢
+
+MIT，见 [LICENSE](LICENSE)。Copyright (c) 2026 python-st。
+
+打包说明：exe 里含 NumPy(BSD-3)、Pillow(MIT-CMU)、Tcl/Tk，分发二进制时需附带其许可文本，见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
+项目结构与奖励思路参考了 [linyiLYi/snake-ai](https://github.com/linyiLYi/snake-ai)（**Apache-2.0**）。**没有复制其任何代码** —— 本仓库每个模块都是从零写的，因此不需要附带 Apache-2.0 声明。若你复用了它的代码，请保留其许可头部并注明来源。

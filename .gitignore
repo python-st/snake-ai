@@ -1,0 +1,11 @@
+# 训练产物与打包产物
+runs/
+dist/
+build/
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/

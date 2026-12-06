@@ -129,7 +129,7 @@ Packaging note: the exe bundles NumPy (BSD-3), Pillow (MIT-CMU) and Tcl/Tk, so t
 
 Inspired by [linyiLYi/snake-ai](https://github.com/linyiLYi/snake-ai) (**Apache-2.0**) for project structure and reward ideas. **No code was copied** — every module here was written from scratch, so no Apache-2.0 notice is required. If you do reuse any of its code, keep its license header and add attribution.
 
-Also: this project is two days of work by me and DSH (蓝色大肥鱼 / "the big blue fat fish").
+Also: this project is two days of work by me and DSH (DeepSeek, 蓝色大肥鱼).
 
 ---
 

@@ -129,6 +129,8 @@ Packaging note: the exe bundles NumPy (BSD-3), Pillow (MIT-CMU) and Tcl/Tk, so t
 
 Inspired by [linyiLYi/snake-ai](https://github.com/linyiLYi/snake-ai) (**Apache-2.0**) for project structure and reward ideas. **No code was copied** — every module here was written from scratch, so no Apache-2.0 notice is required. If you do reuse any of its code, keep its license header and add attribution.
 
+Also: this project is two days of work by me and DSH (蓝色大肥鱼 / "the big blue fat fish").
+
 ---
 
 ## 中文
@@ -259,3 +261,4 @@ MIT，见 [LICENSE](LICENSE)。Copyright (c) 2026 python-st。
 打包说明：exe 里含 NumPy(BSD-3)、Pillow(MIT-CMU)、Tcl/Tk，分发二进制时需附带其许可文本，见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 项目结构与奖励思路参考了 [linyiLYi/snake-ai](https://github.com/linyiLYi/snake-ai)（**Apache-2.0**）。**没有复制其任何代码** —— 本仓库每个模块都是从零写的，因此不需要附带 Apache-2.0 声明。若你复用了它的代码，请保留其许可头部并注明来源。
+此外，这个项目是我和DSH（蓝色大肥鱼）2天的成果。

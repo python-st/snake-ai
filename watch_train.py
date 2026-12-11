@@ -59,7 +59,7 @@ def to_argparse():
     p.add_argument("--eps-decay", type=int, default=50_000)
     p.add_argument("--n-step", type=int, default=1)
     p.add_argument("--p-poison", type=float, default=0.35)
-    p.add_argument("--r-food", type=float, default=5.0)
+    p.add_argument("--r-food", type=float, default=8.0)
     p.add_argument("--r-death", type=float, default=-3.0)
     p.add_argument("--r-approach", type=float, default=0.5)
     p.add_argument("--r-poison-approach", type=float, default=-0.1)

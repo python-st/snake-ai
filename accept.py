@@ -56,7 +56,7 @@ def spec_check():
         assert ag.gamma == 0.99
     env = SnakeEnv(seed=0)
     assert (env.size, env.init_len, env.min_len) == (16, 5, 3)
-    assert (env.reward_food, env.reward_death) == (5.0, -3.0)
+    assert (env.reward_food, env.reward_death) == (8.0, -3.0)
     assert (env.shape_food, env.shape_poison) == (0.5, -0.1) and env.reward_record == 8.0
     assert env.reward_poison == -3.0, env.reward_poison
     assert env.reward_death_self == -5.0, env.reward_death_self
@@ -76,7 +76,7 @@ def env_rules():
     sanity.test_poison_obs()
 
 
-@check("奖励公式: +5 / -3 / +0.5 / -0.1 / +8 / 吃毒果 -3 / 撞自己 -5 / 达标奖励")
+@check("奖励公式: +8 / -3 / +0.5 / -0.1 / +8 / 吃毒果 -3 / 撞自己 -5 / 达标奖励")
 def reward_rules():
     import sanity
 

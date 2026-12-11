@@ -88,7 +88,7 @@ Measured end-to-end on CPU: **12 steps/s** (GRU 256, batch 64), versus 15.9 step
 
 | event | value | flag |
 | --- | --- | --- |
-| eat food | +5 | `--r-food` |
+| eat food | +8 | `--r-food` |
 | new length record *this episode* | +8 | `--r-record` |
 | step closer to food | +0.5 / cell | `--r-approach` |
 | **being** near the food | +k/step, k·(1 − d/d_max) — full when adjacent, 0 at the far corner | `--r-proximity` (off by default, try 0.02) |
@@ -242,7 +242,7 @@ CPU 实测端到端 **12 步/秒**（GRU 256、batch 64），无状态的 `cnn3`
 
 | 事件 | 值 | 参数 |
 | --- | --- | --- |
-| 吃到果子 | +5 | `--r-food` |
+| 吃到果子 | +8 | `--r-food` |
 | 长度突破本局纪录 | +8 | `--r-record` |
 | 靠近好果子 | +0.5/格 | `--r-approach` |
 | **离得近就**加分 | +k/步，k·(1 − d/d_max)：贴身给满、对角最远给 0 | `--r-proximity`（默认关，建议 0.02） |

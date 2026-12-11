@@ -91,12 +91,12 @@ def test_length_rules():
 
 def test_rewards():
     """逐条核对用户定的奖励规格。"""
-    # 吃果子: +5, 且长度突破本局纪录 +8 -> 合计 +13
+    # 吃果子: +8, 且长度突破本局纪录 +8 -> 合计 +16
     env = SnakeEnv(seed=20, p_poison=0.0)
     env.food = (env.body[0][0] + 1, env.body[0][1])
     _o, r, done, info = env.step(1)
-    assert abs(r - 13.0) < 1e-6, (r, info)
-    print("[reward] 吃果子 +5 + 长度突破 +8 = +13 ok")
+    assert abs(r - 16.0) < 1e-6, (r, info)
+    print("[reward] 吃果子 +8 + 长度突破 +8 = +16 ok")
 
     # 再吃两个果子: 得分缩放生效后, 奖励 = 13 × (1 + 本步开始时的得分/50), 不再恒为 13
     env.food = (env.body[0][0] + 1, env.body[0][1])
@@ -109,10 +109,10 @@ def test_rewards():
     if done:
         print("[reward] 第三次果子路径被身体挡住, 跳过 (不影响结论)")
     else:
-        expect = 13.0 * (1.0 + score_before / 50.0)
+        expect = 16.0 * (1.0 + score_before / 50.0)
         assert abs(r - expect) < 1e-6, (r, expect, info)
-        assert r > 13.0, r
-        print(f"[reward] 吃果子奖励随得分增长 ok ({r:.2f} = 13 × {1 + score_before / 50:.2f})")
+        assert r > 16.0, r
+        print(f"[reward] 吃果子奖励随得分增长 ok ({r:.2f} = 16 × {1 + score_before / 50:.2f})")
 
     # 离好果子更近: +0.5
     env = SnakeEnv(seed=21, p_poison=0.0)

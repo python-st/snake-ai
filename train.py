@@ -40,7 +40,7 @@ def parse_args():
     p.add_argument("--train-every", type=int, default=1,
                    help="每 N 个环境步做一次梯度更新 (CNN 慢时调到 4~8 换更高环境吞吐)")
     p.add_argument("--p-poison", type=float, default=0.35)
-    p.add_argument("--r-food", type=float, default=5.0, help="吃到果子")
+    p.add_argument("--r-food", type=float, default=8.0, help="吃到果子 (原 5.0)")
     p.add_argument("--r-death", type=float, default=-3.0, help="死亡")
     p.add_argument("--r-approach", type=float, default=0.5, help="靠近好果子")
     p.add_argument("--r-poison-approach", type=float, default=-0.1, help="靠近坏果子")

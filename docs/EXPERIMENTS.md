@@ -28,6 +28,9 @@ English summary at the end. 以下是全部实测数据，命令都可复现。
 
 **稀疏 → 稠密：0 收益；再加空间项：反而更差。**
 
+> ⚠️ 上表里的 "新稠密奖励" 跑的是 '+5/果子' 的旧配置。当前默认已按需求提高到 `+8/果子`（一次"吃果子+长一格"= 8+8 = +16），
+> 所以这张表的分数与当前默认配置不能直接对比；要复现旧数据加 `--r-food 5`。
+
 ## 3. 观测宽度
 
 | 观测 | 预算 | 训练期评估最佳 | 60 局均值 |
@@ -93,7 +96,7 @@ torch 与 NumPy 后端**数值等价**：同权重下 Q 值最大差 4.4e-6、�
 
 ## English summary
 
-1. **Sparse reward is not the bottleneck.** Switching from sparse (+1/−1) to dense shaping (+5/−3/+0.5/−0.1/+8) changed nothing; adding a "free-space" shaping term made it worse; n-step returns gave no reliable gain.
+1. **Sparse reward is not the bottleneck.** Switching from sparse (+1/−1) to dense shaping (+5/−3/+0.5/−0.1/+8; the default food reward is now +8, not +5) changed nothing; adding a "free-space" shaping term made it worse; n-step returns gave no reliable gain.
 2. **The bottleneck is observation.** In 60 greedy episodes, 58 ended at a state with **zero safe actions** — the trap was set ~15 steps earlier — while 100% of those fatal steps already had the fatal direction flagged as dangerous in the 14-dim observation.
 3. **The environment is not the limit.** A non-learning BFS heuristic scores **72.3** fruits on the same rewards, vs 25–31 for the DQN.
 4. **Widening the observation only buys ~+6** (28.30 → 33.05 best; 25.1 → 31.3 mean with a 39-dim 5×5 local view).

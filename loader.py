@@ -25,6 +25,7 @@ def read_spec(path: str) -> dict:
             "c1": int(d["c1"]) if "c1" in d else 16,
             "c2": int(d["c2"]) if "c2" in d else 32,
             "c3": int(d["c3"]) if "c3" in d else 32,
+            "gru": int(d["gru"]) if "gru" in d else 256,
             "n_actions": int(d["n_actions"]) if "n_actions" in d else 4,
         }
         return spec
@@ -39,6 +40,11 @@ def read_spec(path: str) -> dict:
 # 按 spec 造一个空壳 agent (权重还没灌)。结构相关字段全部来自 spec,
 # 训练侧超参 (lr/gamma/batch...) 走 **kw —— 所以调用方别在 kw 里重复传上面这些同名键, 会撞成 TypeError。
 def make_agent(spec: dict, **kw) -> DQNAgent:
+    if spec["policy"] == "cnn_gru":
+        # 有状态网络只有 PyTorch 实现, 加载时强制走 torch (没装就会在 DQNAgent 里明确报错)
+        kw.setdefault("backend", "torch")
+        kw.setdefault("device", "auto")
+        kw.setdefault("cnn_gru_hidden", spec.get("gru", 256))
     return DQNAgent(
         obs_shape=spec["obs_shape"],
         n_actions=spec["n_actions"],

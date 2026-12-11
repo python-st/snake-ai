@@ -48,7 +48,8 @@ def to_argparse():
     p.add_argument("--c1", type=int, default=16, help="CNN 第一层卷积通道数")
     p.add_argument("--c2", type=int, default=32, help="CNN 第二层卷积通道数")
     p.add_argument("--fc", type=int, default=256, help="CNN 全连接宽度; 0 = 展平后直接出 Q 值")
-    p.add_argument("--policy", choices=("cnn", "cnn3", "mlp"), default="cnn")
+    p.add_argument("--policy", choices=("cnn", "cnn3", "mlp", "cnn_gru"), default="cnn")
+    p.add_argument("--gru", type=int, default=256, help="GRU 隐藏维度 (仅 --policy cnn_gru)")
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--gamma", type=float, default=0.99)
     p.add_argument("--batch-size", type=int, default=64)
@@ -165,8 +166,9 @@ class LiveTrainer:
                 print(f"[warn] 读取旧权重失败, 改为从头训练: {exc}")
         # 新建时的网络形状由 --policy 决定: cnn = (4,16,16) 网格, mlp = (14,) 向量;
         # 下面的 env 观测模式必须跟着一起切, 否则 obs_shape 和网络输入维度对不上。
-        agent = DQNAgent(obs_shape=(4, 16, 16) if a.policy in ("cnn", "cnn3") else (14,),
+        agent = DQNAgent(obs_shape=(4, 16, 16) if a.policy in ("cnn", "cnn3", "cnn_gru") else (14,),
                          policy=a.policy, cnn_c1=getattr(a, "c1", 16),
+                         cnn_gru_hidden=getattr(a, "gru", 256),
                          cnn_c2=getattr(a, "c2", 32), cnn_c3=getattr(a, "c3", 32),
                          cnn_fc=getattr(a, "fc", 512),
                          backend=getattr(a, "backend", "numpy"),
@@ -174,7 +176,7 @@ class LiveTrainer:
                          lr=a.lr, gamma=a.gamma, batch_size=a.batch_size,
                          buffer_size=a.buffer_size, target_sync=a.target_sync, clip_norm=a.clip_norm,
                          eps_decay=a.eps_decay, n_step=a.n_step, seed=a.seed)
-        obs_mode = ("grid" if a.policy in ("cnn", "cnn3")
+        obs_mode = ("grid" if a.policy in ("cnn", "cnn3", "cnn_gru")
                     else ("flat" if getattr(a, "obs_flat", False) else "vector"))
         env = SnakeEnv(obs_mode=obs_mode, **env_kw)
         return env, agent, False
@@ -359,6 +361,7 @@ class LiveTrainer:
         self.args.fresh = True
         self.env, self.agent, _ = self._build()
         self.obs = self.env.reset(seed=self.args.seed)
+        self.agent.reset_hidden()   # 有状态网络: 新一局从零状态起步
         self.total_steps = self.episodes = self.best = 0
         # 内存里的统计也要一起清, 否则曲线和死因窗口还是上一个模型的数字
         self.scores.clear()

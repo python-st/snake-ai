@@ -68,7 +68,8 @@ def parse_args():
     p.add_argument("--c2", type=int, default=32, help="CNN 第二层卷积通道数")
     p.add_argument("--c3", type=int, default=32, help="cnn3 第三层卷积通道数")
     p.add_argument("--fc", type=int, default=256, help="CNN 全连接宽度; 0 = 展平后直接出 Q 值")
-    p.add_argument("--policy", choices=("mlp", "cnn", "cnn3"), default="cnn",
+    p.add_argument("--gru", type=int, default=256, help="GRU 隐藏维度 (仅 --policy cnn_gru)")
+    p.add_argument("--policy", choices=("mlp", "cnn", "cnn3", "cnn_gru"), default="cnn",
                    help="cnn=4x16x16 网格 -> conv -> 512 全连接; mlp=旧的 14 维")
     p.add_argument("--tb", action="store_true",
                    help="同时写 TensorBoard 日志到 <out>/tb (tensorboard --logdir <out>/tb)")
@@ -87,7 +88,7 @@ def make_env(args, seed):
     return SnakeEnv(
         seed=seed,
         # 观测模式必须与策略配套: cnn 吃 (4, 16, 16) 网格, mlp 吃 14 维向量
-        obs_mode=("grid" if args.policy in ("cnn", "cnn3")
+        obs_mode=("grid" if args.policy in ("cnn", "cnn3", "cnn_gru")
                   else ("flat" if getattr(args, "obs_flat", False)
                         else ("vector_poison" if getattr(args, "obs_poison", False) else "vector"))),
         p_poison=args.p_poison,
@@ -119,6 +120,7 @@ def evaluate(agent, args, episodes, seed=90_000):
     for i in range(episodes):
         # 每局用确定种子: 评估可复现, 也避免第 i 局的难度随机波动影响均值
         obs = env.reset(seed=seed + i)
+        agent.reset_hidden()   # 有状态网络: 每局从零状态开始, 否则上一局的记忆会漏进来
         done = False
         info = {}
         t = 0
@@ -232,6 +234,7 @@ def main():
         # 观测形状从环境对象取, 不从 args 猜: 保证网络输入维度与 env 实际输出永远一致
         obs_shape=env.obs_shape,
         policy=args.policy,
+        cnn_gru_hidden=getattr(args, "gru", 256),
         cnn_c1=getattr(args, "c1", 16),
         cnn_c2=getattr(args, "c2", 32),
         cnn_c3=getattr(args, "c3", 32),
@@ -255,6 +258,7 @@ def main():
 
     # 显式 reset 一次拿到首帧观测; 种子与构造时相同, 让整条轨迹在给定 seed 下可复现
     obs = env.reset(seed=args.seed)
+    agent.reset_hidden()   # 有状态网络: 新一局从零状态起步
     ep_score = 0
     # 最近 100 局的 score 滑窗, 训练曲线画的就是它的均值:
     # 100 是"够平滑"和"看得出近期变化"之间的折中, 再大就会把最近的退步拖没了。

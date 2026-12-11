@@ -11,7 +11,7 @@ EN | [中文](#中文)
 | | |
 | --- | --- |
 | **Environment** | 16×16, start length 5, food +1, poison −3 (dies below 3), fully deterministic and seedable (`env.py`) |
-| **Networks** | 3-conv CNN `16→64→pool→32→2048→fc256→4` (553,908 params) and MLP `14-32-40-32-24-4` (4,004 params) |
+| **Networks** | 3-conv CNN `16→64→pool→32→2048→fc256→4` (553,908 params) and MLP `14-32-40-32-24-4` (4,004 params); optional **CNN encoder + GRU** (`--policy cnn_gru`, torch only, stateful) |
 | **Algorithm** | Double DQN, replay 50k, batch 64, target sync every 500 grad steps, Huber loss, global-norm clip 10, ε 1.0→0.05, optional n-step |
 | **Backends** | hand-written NumPy backprop **or** PyTorch (CPU/CUDA/DirectML) — same weights, verified numerically identical (Q diff 4.4e-6) |
 | **UI** | live training window (resizable board), separate score-curve window, separate cause-of-death table, snapshot/resume |
@@ -57,6 +57,23 @@ input 4 × 16 × 16            channels: body / head / food / poison
 
 `--policy mlp` keeps the 14-dim vector network; `--policy cnn3 --backend torch --device cuda` runs the same CNN on a GPU.
 Measured end-to-end speed: NumPy 5.3 steps/s, torch-CPU 15.9 steps/s, MLP ~700–1200 steps/s.
+
+#### CNN encoder + GRU (`--policy cnn_gru`)
+
+```
+4×16×16 → conv16 → conv64 → maxpool → conv32 → flatten 2048 → Linear 256 → ReLU
+        → GRU(256) → Linear 4
+```
+
+The GRU makes the policy **stateful**: Q(s_t) depends on the whole in-episode history, not just the current frame. That has three consequences the code has to honour, and each is pinned by an assertion in `sanity.py`:
+
+1. **Hidden state is part of the transition.** The replay buffer stores `(h_t, h_{t+1})` next to `(s_t, a_t, r_t, s_{t+1})`. Without it, the target net would value a remembered state as if it were a fresh episode — a silent, wrong TD target that never shows up in the loss.
+2. **Hidden state advances even when exploring.** `act()` always runs the forward pass; an ε-random action still has to move the memory forward, or every later `h` in that episode is off by one.
+3. **It resets at every episode boundary.** Otherwise the previous game leaks into the next one.
+
+Known trade-off: this is R2D2's *stored-state* approach — replayed samples carry the hidden state from when they were collected, which goes stale as the policy diverges. Burn-in would help; it is not implemented here because it costs another forward pass over a sequence per batch, and this box is CPU-only.
+
+Measured end-to-end on CPU: **12 steps/s** (GRU 256, batch 64), versus 15.9 steps/s for the stateless `cnn3`. A 150k-step run therefore takes ~3.5 hours; the command is in `Quick start` / `快速开始`. `cnn_gru` checkpoints only open with PyTorch installed (the packaged `.exe` excludes torch, so it cannot load them).
 
 ### Observations
 
@@ -145,7 +162,7 @@ Also: this project is two days of work by me and DSH (DeepSeek, 蓝色大肥鱼)
 | | |
 | --- | --- |
 | **环境** | 16×16，初始长度 5，果子 +1 格，毒果 −3 格（缩完 <3 死），可设种子复现（`env.py`） |
-| **网络** | 三层卷积 `16→64→池化→32→展平 2048→fc256→4`（553,908 参数）；另保留 MLP `14-32-40-32-24-4`（4,004 参数） |
+| **网络** | 三层卷积 `16→64→池化→32→展平 2048→fc256→4`（553,908 参数）；另保留 MLP `14-32-40-32-24-4`（4,004 参数）；可选 **CNN 编码器 + GRU**（`--policy cnn_gru`，仅 torch，有状态） |
 | **算法** | Double DQN，回放池 5 万，batch 64，目标网络每 500 梯度步同步，Huber 损失，全局范数裁剪 10，ε 1.0→0.05，可选 n 步回报 |
 | **后端** | 手写 NumPy 反向传播 **或** PyTorch（CPU/CUDA/DirectML），同权重数值等价（Q 值差 4.4e-6） |
 | **界面** | 实时训练窗口（棋盘随窗口缩放）、独立得分曲线窗口、独立死因统计表、断点续训 |
@@ -191,6 +208,23 @@ python render.py --model runs/dqn/best.npz --out demo.gif      # 导出 GIF
 
 `--policy mlp` 保留 14 维向量网络；`--policy cnn3 --backend torch --device cuda` 把同一个卷积网络放到 GPU 上。
 实测速度：NumPy 5.3 步/秒，torch-CPU 15.9 步/秒，MLP 约 700~1200 步/秒。
+
+#### CNN 编码器 + GRU（`--policy cnn_gru`）
+
+```
+4×16×16 → conv16 → conv64 → 池化 → conv32 → 展平 2048 → 全连接 256 → ReLU
+        → GRU(256) → 全连接 4
+```
+
+GRU 让策略变成**有状态**的：Q(s_t) 依赖这一局的整段历史，而不只是当前一帧。这带来三条必须在代码里守住的约束，每条都有断言（`sanity.py`）：
+
+1. **隐藏状态是转移的一部分**：回放池把 `(h_t, h_{t+1})` 和 `(s_t, a_t, r_t, s_{t+1})` 存在一起。少了它，目标网络会把"有记忆的状态"当成"刚开局"来估值 —— 目标静默算错，而且 loss 不会爆，只是学不会。
+2. **探索时隐藏状态也要推进**：`act()` 每次都跑前向；ε 随机动作同样要让记忆往前走一步，否则这一局之后所有 `h` 全部错位。
+3. **每局结束清零**：否则上一局的记忆会漏进下一局。
+
+已知取舍：这是 R2D2 的 *stored-state* 做法 —— 重放的样本带着"采集当时"的隐藏状态，策略漂移后它会偏旧。burn-in 能缓解，这里没做，因为每批要多跑一次序列前向，而这台机器只有 CPU。
+
+CPU 实测端到端 **12 步/秒**（GRU 256、batch 64），无状态的 `cnn3` 是 15.9 步/秒。所以 15 万步约 3.5 小时，命令放在「快速开始」里。`cnn_gru` 的权重必须在装了 PyTorch 的环境里打开（打包的 `.exe` 排除了 torch，打不开这类存档）。
 
 ### 观测
 

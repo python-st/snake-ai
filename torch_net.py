@@ -189,3 +189,144 @@ class TorchCNN3:
     @property
     def params(self):
         return self.params_np()
+
+
+class _NetGRU(nn.Module):
+    """CNN 编码器 -> 单层 GRU -> 输出, batch_first。
+
+    GRU 需要 (B, seq, feat); 这里每步只喂 1 个时间步, 历史全靠隐藏状态带过去。
+    """
+
+    def __init__(self, obs_shape, n_actions, c1, c2, c3, fc, gru):
+        super().__init__()
+        ic, size = obs_shape[0], obs_shape[1]
+        self.conv1 = nn.Conv2d(ic, c1, 3, padding=1)
+        self.conv2 = nn.Conv2d(c1, c2, 3, padding=1)
+        self.conv3 = nn.Conv2d(c2, c3, 3, padding=1)
+        self.fc = nn.Linear(c3 * (size // 2) * (size // 2), fc)
+        self.gru = nn.GRU(fc, gru, batch_first=True)
+        self.out = nn.Linear(gru, n_actions)
+
+    def forward(self, x, h):
+        x = F.relu(self.conv1(x))
+        x = F.relu(self.conv2(x))
+        x = F.max_pool2d(x, 2)
+        x = F.relu(self.conv3(x))
+        z = F.relu(self.fc(x.flatten(1)))
+        # batch_first 只改输入/输出的布局; 隐藏状态永远是 (num_layers, B, H)
+        y, hn = self.gru(z.unsqueeze(1), h.unsqueeze(0))
+        return self.out(y.squeeze(1)), hn.squeeze(0)
+
+
+class TorchCNNRGU:
+    """CNN 编码器 + GRU 的 Q 网络。
+
+    这是**有状态**网络: 一局里第 t 步必须带第 t-1 步的隐藏状态。
+    所以 DQNAgent 在 recurrent 模式下把 (h, h') 一起存进回放池 —— 否则样本的状态和它的
+    历史对不上, TD 目标就是错的, 而这类错误不会让 loss 爆掉, 只会静默学不会。
+    已知取舍: 存的是"采样当时"的历史 (R2D2 的 stored-state 做法), 样本重排后 h 会偏旧;
+    burn-in 能缓解, 但 CPU 预算下代价太大, 这里没做。
+    """
+
+    policy = "cnn_gru"
+    self_optimizing = True
+    recurrent = True
+
+    def __init__(self, obs_shape=(4, 16, 16), n_actions: int = 4, c1: int = 16, c2: int = 64,
+                 c3: int = 32, fc: int = 256, gru: int = 256, device: str = "auto",
+                 lr: float = 3e-4, clip_norm: float = 10.0, seed: int = 0):
+        if not HAS_TORCH:
+            raise RuntimeError("没有安装 torch, 无法使用 PyTorch 后端")
+        torch.manual_seed(seed)
+        self.obs_shape = tuple(int(v) for v in obs_shape)
+        self.n_actions = int(n_actions)
+        self.c1, self.c2, self.c3, self.fc, self.gru = c1, c2, c3, fc, gru
+        self.device_name = resolve_device(device)
+        self.device = _to_torch_device(self.device_name)
+        self.clip_norm = float(clip_norm)
+        self.model = _NetGRU(self.obs_shape, self.n_actions, c1, c2, c3, fc, gru).to(self.device)
+        self.opt = torch.optim.Adam(self.model.parameters(), lr=float(lr))
+
+    @property
+    def spec(self) -> dict:
+        return {"policy": "cnn_gru", "obs_shape": list(self.obs_shape), "c1": self.c1,
+                "c2": self.c2, "c3": self.c3, "fc": self.fc, "gru": self.gru,
+                "n_actions": self.n_actions}
+
+    @property
+    def hidden_shape(self) -> tuple:
+        return (self.gru,)
+
+    @property
+    def n_layers(self) -> int:
+        return 1
+
+    def new_like(self):
+        return TorchCNNRGU(self.obs_shape, self.n_actions, self.c1, self.c2, self.c3,
+                           self.fc, self.gru, device=self.device_name, clip_norm=self.clip_norm)
+
+    def zero_hidden(self, batch: int = 1) -> np.ndarray:
+        return np.zeros((batch, self.gru), dtype=np.float32)
+
+    def _prep(self, x):
+        return torch.as_tensor(np.ascontiguousarray(x), dtype=torch.float32).to(self.device)
+
+    def _prep_h(self, h):
+        if h is None:
+            raise ValueError("recurrent 网络必须显式给隐藏状态 h")
+        arr = np.asarray(h, dtype=np.float32)
+        if arr.ndim == 1:
+            arr = arr[None, :]
+        return torch.as_tensor(arr).to(self.device)
+
+    def forward_h(self, x, h):
+        with torch.no_grad():
+            q, hn = self.model(self._prep(x), self._prep_h(h))
+        return q.detach().cpu().numpy(), hn.detach().cpu().numpy()
+
+    def forward(self, x, cache=None):
+        raise RuntimeError("recurrent 网络请用 forward_h(x, h): 单独前向没有历史状态")
+
+    def train_batch(self, states, actions, targets, h0, huber: float = 1.0):
+        s = self._prep(states)
+        h = self._prep_h(h0)
+        a = torch.as_tensor(np.asarray(actions), dtype=torch.long, device=self.device)
+        y = torch.as_tensor(np.asarray(targets), dtype=torch.float32, device=self.device)
+        q_all, _hn = self.model(s, h)
+        pred = q_all.gather(1, a[:, None]).squeeze(1)
+        err = pred - y
+        abs_err = err.abs()
+        quad = torch.clamp(abs_err, max=huber)
+        loss = (0.5 * quad ** 2 + huber * (abs_err - quad)).mean()
+        self.opt.zero_grad(set_to_none=True)
+        loss.backward()
+        total = 0.0
+        for p in self.model.parameters():
+            if p.grad is not None:
+                total += float((p.grad.detach() ** 2).sum().item())
+        grad_norm = total ** 0.5
+        if self.clip_norm > 0:
+            torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.clip_norm)
+        self.opt.step()
+        return float(loss.item()), float(pred.mean().item()), float(grad_norm)
+
+    def save_arrays(self) -> dict:
+        return {f"sd::{k}": v.detach().cpu().numpy() for k, v in self.model.state_dict().items()}
+
+    def load_arrays(self, data) -> None:
+        keys = data.files if hasattr(data, "files") else list(data.keys())
+        sd = {str(k)[4:]: torch.as_tensor(np.asarray(data[k])) for k in keys if str(k).startswith("sd::")}
+        if not sd:
+            raise ValueError("权重文件里没有任何 sd:: 条目, 不是 recurrent 网络的存档")
+        cur = self.model.state_dict()
+        for name, tensor in sd.items():
+            if name not in cur:
+                raise ValueError(f"未知层: {name}")
+            if tuple(cur[name].shape) != tuple(tensor.shape):
+                raise ValueError(f"层 {name} 形状不匹配: {tuple(tensor.shape)} vs {tuple(cur[name].shape)}")
+        self.model.load_state_dict(sd)
+        self.model.to(self.device)
+
+    def copy_from(self, other) -> None:
+        self.model.load_state_dict({k: v.detach().clone() for k, v in other.model.state_dict().items()})
+        self.model.to(self.device)

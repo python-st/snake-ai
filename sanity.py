@@ -476,6 +476,45 @@ def test_flat_obs_and_score_scale():
     print(f"[reward] 得分缩放 ok (0 分 {r0:.2f} -> 25 分 {r25:.2f}, 惩罚 1.0 -> 0.65)")
 
 
+def test_gru_recurrent():
+    # CNN+GRU 是唯一的有状态网络, 三个"静默学不会"的坑必须锁死:
+    #   ① 隐藏状态必须影响 Q (否则 GRU 等于没用)
+    #   ② 回放池必须存 (h, h') (否则 TD 目标拿零状态估值)
+    #   ③ 局末必须清零 (否则上一局记忆漏进下一局)
+    try:
+        import torch  # noqa: F401
+        from torch_net import TorchCNNRGU
+    except Exception:
+        print("[gru] 跳过 (未安装 torch)")
+        return
+    net = TorchCNNRGU((4, 16, 16), 4, c1=4, c2=6, c3=4, fc=16, gru=8, device="cpu")
+    x = np.random.default_rng(0).normal(size=(2, 4, 16, 16)).astype(np.float32)
+    h = net.zero_hidden(2)
+    q1, h1 = net.forward_h(x, h)
+    q2, _ = net.forward_h(x, h + 1.0)
+    assert q1.shape == (2, 4) and h1.shape == (2, 8)
+    assert np.abs(q1 - q2).max() > 1e-6, "隐藏状态不影响 Q, GRU 形同虚设"
+
+    from agent import DQNAgent
+    from env import SnakeEnv
+    env = SnakeEnv(obs_mode="grid", seed=0)
+    ag = DQNAgent(env.obs_shape, policy="cnn_gru", backend="torch", device="cpu",
+                  cnn_c1=4, cnn_c2=6, cnn_c3=4, cnn_fc=16, cnn_gru_hidden=8, batch_size=4)
+    assert ag.recurrent and ag.buffer.hidden_shape == (8,), ag.buffer.hidden_shape
+    obs = env.reset(seed=0)
+    for _ in range(6):
+        a = ag.act(obs, 0.0)
+        o2, r, d, info = env.step(a)
+        ag.observe(obs, a, r, o2, d and not info["truncated"], episode_end=d)
+        obs = o2 if not d else env.reset(seed=1)
+    sample = ag.buffer.sample(2)
+    assert len(sample) == 8, len(sample)
+    assert np.abs(sample[6]).sum() > 0, "回放池里的 h 全是 0, 说明 h 没写进去"
+    ag.reset_hidden()
+    assert float(np.abs(ag._h).sum()) == 0.0
+    print("[gru] CNN+GRU 有状态路径 ok (h 影响 Q, 池内存 h/h', 局末清零)")
+
+
 def test_function_fit():
     # 梯度正确不等于"能训练": 学习率尺度、Adam 写法也可能错。
     # 让网络拟合一个固定映射, 损失掉到 1/20 以下说明优化器与反向传播配套可用。
@@ -529,6 +568,7 @@ if __name__ == "__main__":
     test_poison_obs()
     test_nstep_bootstrap()
     test_flat_obs_and_score_scale()
+    test_gru_recurrent()
     test_function_fit()
     test_agent_shapes()
     print("\n所有自检通过")

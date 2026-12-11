@@ -9,9 +9,10 @@ import numpy as np
 from cnn import CNN, CNN3
 
 try:  # torch 是可选的: 没装就只用 NumPy 后端
-    from torch_net import TorchCNN3
+    from torch_net import TorchCNN3, TorchCNNRGU
 except Exception:  # pragma: no cover
     TorchCNN3 = None
+    TorchCNNRGU = None
 from nn import MLP, Adam
 
 
@@ -19,7 +20,7 @@ from nn import MLP, Adam
 # 为什么不用 deque 存 tuple: 采样时要按 idx 一次性 fancy-index 出整批, 连续 ndarray 的批量拷贝比逐个
 # tuple 现组 batch 快得多, 也不会给每一步都产生一批临时对象去压 GC。
 class ReplayBuffer:
-    def __init__(self, capacity: int = 50_000, obs_shape=(14,), seed: int = 0):
+    def __init__(self, capacity: int = 50_000, obs_shape=(14,), seed: int = 0, hidden_shape=None):
         # 容量 50k 大致覆盖最近上千局的转移: 够让一批相关经验共存, 又不至于把很久以前的旧策略样本一直留着。
         self.capacity = int(capacity)
         self.obs_shape = tuple(obs_shape)
@@ -37,6 +38,12 @@ class ReplayBuffer:
         # 自举折扣 γ^k, k = 这条样本跨越的步数 (单步 = γ, n 步 = γ^n)。
         # 少了这一列, n>1 时目标值会一律按 γ^1 打折 -> 目标被系统性高估。
         self.boots = np.ones(capacity, dtype=np.float32)
+        # 有状态网络 (GRU) 必须把隐藏状态和样本一起存: 采样时只拿到 s_t 而不知道它的历史,
+        # 就等于让网络拿"零状态"去解释一个有记忆的状态 —— TD 目标静默全错。
+        self.hidden_shape = tuple(hidden_shape) if hidden_shape else None
+        if self.hidden_shape:
+            self.hiddens = np.zeros((capacity, *self.hidden_shape), dtype=np.float32)
+            self.next_hiddens = np.zeros((capacity, *self.hidden_shape), dtype=np.float32)
         self.size = 0
         # ptr 是写指针, size 是有效样本数: 没写满时 size 线性增长, 写满后 size 恒为 capacity, ptr 绕圈覆盖最老的一条
         self.ptr = 0
@@ -44,8 +51,13 @@ class ReplayBuffer:
 
     # 写一条转移。满容量后是覆盖写 (最老的样本让位), 没有重要性评分也没有淘汰策略 ——
     # DQN 用均匀回放, 控制样本年龄靠的是容量本身, 而不是挑样本。
-    def push(self, s, a, r, s2, done, boot: float = 1.0) -> None:
+    def push(self, s, a, r, s2, done, boot: float = 1.0, h=None, h2=None) -> None:
         i = self.ptr
+        if self.hidden_shape is not None:
+            if h is None or h2 is None:
+                raise ValueError("有状态回放池需要 h/h2: 缺了隐藏状态, 这条样本的目标就是错的")
+            self.hiddens[i] = h
+            self.next_hiddens[i] = h2
         self.states[i] = s
         self.next_states[i] = s2
         self.actions[i] = a
@@ -59,8 +71,11 @@ class ReplayBuffer:
     # 效果相当于给少数样本多一点权重, 不必去重。
     def sample(self, batch: int):
         idx = self.rng.integers(0, self.size, size=batch)
-        return (self.states[idx], self.actions[idx], self.rewards[idx],
-                self.next_states[idx], self.dones[idx], self.boots[idx])
+        out = (self.states[idx], self.actions[idx], self.rewards[idx],
+               self.next_states[idx], self.dones[idx], self.boots[idx])
+        if self.hidden_shape is not None:
+            out += (self.hiddens[idx], self.next_hiddens[idx])
+        return out
 
     def __len__(self) -> int:
         return self.size
@@ -104,17 +119,31 @@ class DQNAgent:
         # n 步回报的 n; 1 = 标准 Double DQN。n>1 让奖励更快传播回前面的状态,
         # 但也更容易被局末截断的边界搞脏 (详见 observe 与 _flush_front 的说明)。
         n_step: int = 1,
+        cnn_gru_hidden: int = 256,
         seed: int = 0,
         dtype=np.float32,
     ):
         self.obs_shape = tuple(int(v) for v in obs_shape)
         self.n_actions = int(n_actions)
         self.policy = policy
+        self.cnn_gru_hidden = int(cnn_gru_hidden)
         rng = np.random.default_rng(seed)
         # 两条分支只在"观测怎么进网络"上不同: cnn 直接吃 (4, 16, 16) 的通道优先网格;
         # mlp 先把观测展平成一维, 所以 sizes 首项是 prod(obs_shape) 而不是 obs_shape 本身。
         self.backend = backend
-        if policy == "cnn3":
+        if policy == "cnn_gru":
+            # CNN 编码器 + GRU: 只有 PyTorch 后端 (手写 NumPy 版没有 RNN 反向传播, 也不打算写)
+            if TorchCNNRGU is None:
+                raise RuntimeError("cnn_gru 需要 torch: pip install torch")
+            if backend != "torch":
+                raise ValueError("cnn_gru 只支持 --backend torch")
+            self.online = TorchCNNRGU(self.obs_shape, self.n_actions, c1=cnn_c1, c2=cnn_c2,
+                                      c3=cnn_c3, fc=cnn_fc, gru=cnn_gru_hidden,
+                                      device=device, lr=lr, clip_norm=clip_norm, seed=seed)
+            self.hidden = tuple(hidden)
+            self.cnn_fc, self.cnn_c1, self.cnn_c2, self.cnn_c3 = (
+                int(cnn_fc), int(cnn_c1), int(cnn_c2), int(cnn_c3))
+        elif policy == "cnn3":
             # 三层卷积版: conv16 -> conv64 -> pool -> conv32 -> 展平 2048 -> 1024 -> 4
             if backend == "torch":
                 if TorchCNN3 is None:
@@ -160,7 +189,14 @@ class DQNAgent:
         # torch 后端的网络自己带优化器 (self_optimizing), 不给它套 NumPy 的 Adam
         self.opt = None if getattr(self.online, "self_optimizing", False) else             Adam(self.online.params, lr=lr, clip_norm=clip_norm)
         # 回放池用 seed+1、探索用 seed+2: 三者互不消耗对方的随机数, 续训或改超参时不会互相牵连
-        self.buffer = ReplayBuffer(buffer_size, self.obs_shape, seed=seed + 1)
+        self.recurrent = bool(getattr(self.online, "recurrent", False))
+        self.buffer = ReplayBuffer(buffer_size, self.obs_shape, seed=seed + 1,
+                                   hidden_shape=getattr(self.online, "hidden_shape", None))
+        # 有状态网络当前的隐藏状态 (1, H); 局末清零
+        self._h = None
+        self._h_used = None
+        if self.recurrent:
+            self.reset_hidden()
         self.rng = np.random.default_rng(seed + 2)
         self.n_step = max(1, int(n_step))
         # n 步回报的待定窗口: 装着最近还没"结算"的 (s, a, r, s2, done), 凑够 n 条或本局结束时才拼成样本入池
@@ -191,12 +227,30 @@ class DQNAgent:
         return self.eps_start + min(1.0, t / self.eps_decay) * (self.eps_end - self.eps_start)
 
     # 单条观测 -> n_actions 个 Q 值; [None, ...] 是在前面补一个 batch 维, 因为网络只接受 [B, ...] 的输入
+    # 有状态网络: 一局开始 (或评估每局开始) 必须清空隐藏状态, 否则上一局的记忆会漏进这一局
+    def reset_hidden(self) -> None:
+        if not getattr(self, "recurrent", False):
+            return
+        self._h = self.online.zero_hidden(1)
+        self._h_used = self._h
+
     def q_values(self, obs: np.ndarray) -> np.ndarray:
+        if getattr(self, "recurrent", False):
+            h_in = self._h
+            q, h_next = self.online.forward_h(np.asarray(obs)[None, ...], h_in)
+            # 记下"算这步 Q 用的隐藏状态": 它是这条转移的 h, 要被存进回放池
+            self._h_used, self._h = h_in, h_next
+            return q[0]
         return self.online.forward(np.asarray(obs)[None, ...])[0]
 
     # ε-greedy。epsilon=0.0 (评估) 时就是纯贪婪, 取 argmax(Q) 而不是对 softmax 采样:
     # 要的是"当前最优动作"本身, 不是动作分布的一次抽样 —— 抽样只会让评估分数多一层方差。
     def act(self, obs: np.ndarray, epsilon: float = 0.0) -> int:
+        if getattr(self, "recurrent", False):
+            # 有状态网络不能"探索时跳过前向": 那一步的隐藏状态就不会推进, 之后所有样本的 h 全部错位
+            q = self.q_values(obs)
+            explore = epsilon > 0.0 and self.rng.random() < epsilon
+            return int(self.rng.integers(self.n_actions)) if explore else int(np.argmax(q))
         if epsilon > 0.0 and self.rng.random() < epsilon:
             return int(self.rng.integers(self.n_actions))
         return int(np.argmax(self.q_values(obs)))
@@ -212,12 +266,18 @@ class DQNAgent:
         # 兼容只传 5 个位置参数的老调用: 此时把 done 同时当成自举掩码和局末标志。
         # 严格说截断局这样会漏清窗口, 新代码应显式传 episode_end。
         ended = bool(done) if episode_end is None else bool(episode_end)
-        self._pending.append((s, a, r, s2, float(done)))
+        if self.recurrent:
+            h_in, h_out = self._h_used, self._h
+        else:
+            h_in = h_out = None
+        self._pending.append((s, a, r, s2, float(done), h_in, h_out))
         # 局末: 窗口里剩几条就结算几条 (窗口长度逐次递减), 保证最后 n-1 步也能进池。
         # 否则每局末尾的转移永远学不到, 而"撞死之前那一格"恰恰是最该学的负样本。
         if ended:
             while self._pending:
                 self._flush_front(len(self._pending))
+            # 一局结束: 隐藏状态清零, 否则下一局会带着上一局的记忆 (跨局污染)
+            self.reset_hidden()
         # 中局: 窗口满 n 条就结算最老的那条, 用其后 n-1 条的奖励补成 n 步回报
         elif len(self._pending) >= self.n_step:
             self._flush_front(self.n_step)
@@ -229,13 +289,14 @@ class DQNAgent:
     # 已知偏差: train_step 里的自举项乘的是 γ 而不是 γ^k, 只有 k=1 时精确;
     # 打开 --n-step > 1 时等于把远端价值又多打了 γ^(k-1) 的折。
     def _flush_front(self, k: int) -> None:
-        s0, a0, _r0, _s20, _d0 = self._pending.popleft()
+        s0, a0, _r0, _s20, _d0, h0, _h0out = self._pending.popleft()
         ret = 0.0
         last_s2 = _s20
+        last_h2 = _h0out
         last_done = 0.0
         for i in range(k):
             if i == 0:
-                item = (s0, a0, _r0, _s20, _d0)
+                item = (s0, a0, _r0, _s20, _d0, h0, _h0out)
             else:
                 if i - 1 >= len(self._pending):
                     break
@@ -243,27 +304,41 @@ class DQNAgent:
             ret += (self.gamma ** i) * float(item[2])
             last_s2 = item[3]
             last_done = float(item[4])
+            last_h2 = item[6]
         # 目标 = Σ γ^i·r_i + γ^k·Q(s_{t+k}), 所以自举折扣必须按实际累积步数 k 存
-        self.buffer.push(s0, a0, ret, last_s2, last_done, boot=float(self.gamma ** k))
+        self.buffer.push(s0, a0, ret, last_s2, last_done, boot=float(self.gamma ** k),
+                         h=h0, h2=last_h2)
 
     # 一次梯度更新。返回的 dict 只喂给日志 (loss/grad_norm/mean_q/td_target/synced), 不参与控制流
     def train_step(self):
         # 池子还不满一个 batch 就先不学 (返回 None); 调用方必须能接受 None —— train.py 的日志里就写成空串
         if len(self.buffer) < self.batch_size:
             return None
-        s, a, r, s2, done, boot = self.buffer.sample(self.batch_size)
+        batch = self.buffer.sample(self.batch_size)
+        s, a, r, s2, done, boot = batch[:6]
+        h0 = batch[6] if self.recurrent else None
+        h1 = batch[7] if self.recurrent else None
         # Double DQN 的核心: 用 online 选出每个样本的最优动作, 再用 target 给这个动作估值。
         # 普通 DQN 让 target 同时负责"选"和"评", max 带来的正偏差会被 γ 一路累积放大;
         # 把选择和评估拆到两个网络上, 就压掉了这部分系统性高估。
-        a_star = np.argmax(self.online.forward(s2), axis=1)
-        q_next_target = self.target.forward(s2)
+        if self.recurrent:
+            # 有状态: 用样本自带的 h' 评估 s2, 否则等于把"有历史的状态"当成"刚开局"来估值
+            q_next_online, _ = self.online.forward_h(s2, h1)
+            q_next_target, _ = self.target.forward_h(s2, h1)
+            a_star = np.argmax(q_next_online, axis=1)
+        else:
+            q_next_target = self.target.forward(s2)
+            a_star = np.argmax(self.online.forward(s2), axis=1)
         q_next = q_next_target[np.arange(len(a_star)), a_star]
         # done 是自举掩码: 真终止时砍掉未来 (y = r); 截断局 done=0, 照样自举, 否则会被误判成世界末日。
         # 折扣用样本自带的 γ^k 而不是恒定 γ: n 步样本的奖励里已经吃掉了中间 k-1 步的折扣,
         # 再乘一次 γ 就等于把 s_{t+k} 当成了 s_{t+1}, 目标被高估。
         y = r + boot * (1.0 - done) * q_next
         if self.opt is None:  # torch 后端: 前向+反向+优化一步到位
-            loss, mean_q, grad_norm = self.online.train_batch(s, a, y, huber=self.huber)
+            if self.recurrent:
+                loss, mean_q, grad_norm = self.online.train_batch(s, a, y, h0, huber=self.huber)
+            else:
+                loss, mean_q, grad_norm = self.online.train_batch(s, a, y, huber=self.huber)
         else:
             loss, grads, mean_q = self.online.td_loss_and_grad(s, a, y, huber=self.huber)
             grad_norm = self.opt.step(self.online.params, grads)
@@ -286,8 +361,12 @@ class DQNAgent:
     def save(self, path: str) -> None:
         # 层参数摊平成 W0, W1, ... 再 b0, b1, ... 用层下标做键; 顺序即 params 顺序, load 端逐层对齐
         spec = self.online.spec
-        payload = {f"W{i}": W for i, (W, b) in enumerate(self.online.params)}
-        payload.update({f"b{i}": b for i, (W, b) in enumerate(self.online.params)})
+        if hasattr(self.online, "save_arrays"):
+            # 有状态网络: 整份 state_dict (含 GRU 的 4 组权重) 按 sd:: 前缀存
+            payload = dict(self.online.save_arrays())
+        else:
+            payload = {f"W{i}": W for i, (W, b) in enumerate(self.online.params)}
+            payload.update({f"b{i}": b for i, (W, b) in enumerate(self.online.params)})
         # 下面这几个是给 loader.read_spec 用的结构描述: 有 policy+obs_shape 才能区分
         # 14 维 MLP 与 4x16x16 CNN, 否则只能像老格式那样从 sizes 反推。
         payload["policy"] = np.asarray(spec["policy"])
@@ -297,6 +376,9 @@ class DQNAgent:
         payload["c1"] = np.asarray(getattr(self, "cnn_c1", 16), dtype=np.int64)
         payload["c2"] = np.asarray(getattr(self, "cnn_c2", 32), dtype=np.int64)
         payload["c3"] = np.asarray(getattr(self, "cnn_c3", 32), dtype=np.int64)
+        if getattr(self, "recurrent", False):
+            payload["gru"] = np.asarray(int(getattr(self.online, "gru", self.cnn_gru_hidden)),
+                                        dtype=np.int64)
         payload["n_actions"] = np.asarray(self.n_actions, dtype=np.int64)
         payload["sizes"] = np.asarray(self.sizes, dtype=np.int64)
         # 训练进度: 续训时 ε 与 target 同步相位从原处接着走, 而不是从头再来
@@ -320,6 +402,15 @@ class DQNAgent:
         saved_shape = tuple(int(v) for v in data["obs_shape"]) if "obs_shape" in data else None
         if saved_shape is not None and saved_shape != self.obs_shape:
             raise ValueError(f"权重观测形状 {saved_shape} 与当前 {self.obs_shape} 不匹配")
+        if hasattr(self.online, "load_arrays"):
+            self.online.load_arrays(data)
+            self.target.copy_from(self.online)
+            self.reset_hidden()
+            if "env_steps" in data:
+                self.env_steps = int(data["env_steps"])
+            if "updates" in data:
+                self.updates = int(data["updates"])
+            return
         arrays = [(data[f"W{i}"], data[f"b{i}"]) for i in range(self.online.n_layers)]
         if hasattr(self.online, "load_np"):
             # torch 后端: 整份灌进 state_dict。这些权重文件与 NumPy 版完全通用,

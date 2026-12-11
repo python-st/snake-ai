@@ -476,6 +476,30 @@ def test_flat_obs_and_score_scale():
     print(f"[reward] 得分缩放 ok (0 分 {r0:.2f} -> 25 分 {r25:.2f}, 惩罚 1.0 -> 0.65)")
 
 
+def test_proximity_reward():
+    # "离果子近就奖励一小点": 每步 k*(1-d/dmax), 贴身为 k, 最远为 0, 且随距离单调递减。
+    # 这条和"靠近才给分"(shape_food) 是两件事, 所以测的时候把 shape_food 关掉隔离出来。
+    def step_reward(food_x: int, k: float = 0.02):
+        env = SnakeEnv(seed=0, p_poison=0.0, shape_food=0.0, proximity_food=k)
+        env.body = [(5, 5), (5, 6), (5, 7)]
+        env.dir = 1
+        env.food = (food_x, 5)
+        env.poison = None
+        _o, r, _d, info = env.step(1)
+        assert info["ate"] is None, info
+        return r, env._dist(6, 5, env.food)
+
+    near, d_near = step_reward(8)     # 移动后距离 2
+    far, d_far = step_reward(15)      # 移动后距离 9
+    assert d_near < d_far
+    assert near > far > 0, (near, far)
+    assert abs(near - 0.02 * (1 - d_near / 30)) < 1e-6, near
+    # 关闭时完全没有这一项
+    off, _ = step_reward(8, 0.0)
+    assert abs(off) < 1e-9, off
+    print(f"[reward] 离果子近就加一点 ok (距离 {d_near} -> {near:+.4f}, 距离 {d_far} -> {far:+.4f}, 关闭时 0)")
+
+
 def test_gru_recurrent():
     # CNN+GRU 是唯一的有状态网络, 三个"静默学不会"的坑必须锁死:
     #   ① 隐藏状态必须影响 Q (否则 GRU 等于没用)
@@ -569,6 +593,7 @@ if __name__ == "__main__":
     test_nstep_bootstrap()
     test_flat_obs_and_score_scale()
     test_gru_recurrent()
+    test_proximity_reward()
     test_function_fit()
     test_agent_shapes()
     print("\n所有自检通过")

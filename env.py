@@ -21,6 +21,8 @@
 死亡                 -3.0      reward_death      撞墙 / 撞自己 / 毒果缩完 < min_len。
                                                  该步**只给这一项**, 不再叠加距离塑形
 靠近好果子           +0.5/格   shape_food        本步曼哈顿距离减少的格数 × 0.5; 远离给 0 (不是给负);
+离果子近就 +一点      +k/步     proximity_food    每步 k*(1-d/dmax): 贴身≈+k, 最远≈0 (默认 0 = 关);
+                                                 与上一行独立: 一个奖励"变化", 一个奖励"现状"
                                                  吃到果子那一步跳过 (果子已重生, 差值无意义)
 靠近坏果子           -0.1/格   shape_poison      同上但系数为负: 只在"向毒果方向走"时扣;
                                                  毒果被吃掉那步跳过; 棋盘上没有毒果时不给
@@ -98,6 +100,11 @@ class SnakeEnv:
         reward_death: float = -3.0,
         shape_food: float = 0.5,
         shape_poison: float = -0.1,
+        # 绝对距离奖励 (用户要求: "离果子近就奖励一小点")。
+        # 与 shape_food 的区别: shape_food 奖励"这一步靠近了"(差分), 它奖励"当前就贴着"(绝对)。
+        # 每步给 proximity_food * (1 - d/dmax): 贴身 ≈ full, 最远 ≈ 0, 单调可导。
+        # 默认 0 = 关闭, 老实验与既有断言完全不受影响。
+        proximity_food: float = 0.0,
         reward_record: float = 8.0,
         # 撞自己单独惩罚: 实测 62% 的死因是自围死, 而撞墙只占 37%。
         # 两者合成一个 reward_death 时, "把身体走成死结"和"一步没刹住撞墙"被同等对待,
@@ -141,6 +148,9 @@ class SnakeEnv:
         self.reward_poison = float(reward_poison)
         self.reward_death = float(reward_death)
         self.shape_food = float(shape_food)
+        self.proximity_food = float(proximity_food)
+        # 曼哈顿距离的理论上界 (格子 n*n, 对角最远 2*(n-1)), 用来把距离归一化到 0~1
+        self.max_dist = 2 * (self.size - 1) if self.size > 1 else 1
         self.shape_poison = float(shape_poison)
         self.reward_record = float(reward_record)
         self.reward_death_self = float(reward_death_self)
@@ -463,6 +473,15 @@ class SnakeEnv:
         # 系数只有 -0.1: 毒果位置**不在 14 维观测里**, 罚太重等于要求策略对一个看不见的东西
         # 负责, 梯度会变成噪声; 靠近只是"轻提醒", 真正的约束靠本体惩罚 (-3, 与撞墙同级)。
         # 这样策略不会被"必须远离毒果"的持续压力逼进墙角, 可一旦往毒果方向凑就立刻吃亏。
+        # 绝对距离奖励: 只要离果子近, 每步都给一点点 (与"靠近"的差分奖励独立)
+        # 只在没吃到果子的那步给: 吃到时 distance 已无意义 (果子重生了), 而且吃本身已经给了大额奖励。
+        # 刷分风险: 贴着果子绕圈不吃的确能持续拿分 —— 但环境的"无进食耐心"会把这种局截断成 done,
+        # 而且 proximity_food 建议不超过 0.05 (一步 ≈ 一颗果子的 1%), 否则策略会选择"靠近但不吃"。
+        if self.proximity_food and info["ate"] != "food" and self.food is not None:
+            d_now = self._dist(nx, ny, self.food)
+            if d_now is not None:
+                # max(0, ...): 理论上 d 不会超过 max_dist, 但钳一下保证这一项永远不为负
+                reward += self.proximity_food * max(0.0, 1.0 - d_now / self.max_dist) * gain
         if info["ate"] != "poison" and self.poison is not None and prev_poison_d is not None:
             delta = prev_poison_d - self._dist(nx, ny, self.poison)
             if self.shape_symmetric:

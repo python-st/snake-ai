@@ -66,6 +66,8 @@ def to_argparse():
     p.add_argument("--r-record", type=float, default=8.0)
     p.add_argument("--r-poison", type=float, default=-3.0)
     p.add_argument("--r-death-self", type=float, default=-5.0)
+    p.add_argument("--r-proximity", type=float, default=0.0,
+                   help="离果子近就每步给一点: k*(1-d/dmax), 建议 0.01~0.03; 0 = 关闭")
     p.add_argument("--score-ref", type=float, default=50.0, help="得分缩放的参考分 (到它就拉满)")
     p.add_argument("--score-gain", type=float, default=1.0, help="奖励放大系数; 0 = 关闭")
     p.add_argument("--score-shrink", type=float, default=0.7, help="惩罚缩小系数; 0 = 关闭")
@@ -146,6 +148,7 @@ class LiveTrainer:
             shape_food=a.r_approach, shape_poison=a.r_poison_approach, reward_record=a.r_record,
             reward_poison=a.r_poison, reward_death_self=a.r_death_self,
             bonus_best_ratio=a.r_best_ratio, bonus_best_gain=a.r_best_gain,
+            proximity_food=getattr(a, "r_proximity", 0.0),
             score_ref=getattr(a, "score_ref", 50.0),
             score_reward_gain=getattr(a, "score_gain", 1.0),
             score_penalty_shrink=getattr(a, "score_shrink", 0.7),

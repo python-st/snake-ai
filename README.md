@@ -91,11 +91,14 @@ Measured end-to-end on CPU: **12 steps/s** (GRU 256, batch 64), versus 15.9 step
 | eat food | +5 | `--r-food` |
 | new length record *this episode* | +8 | `--r-record` |
 | step closer to food | +0.5 / cell | `--r-approach` |
+| **being** near the food | +k/step, k·(1 − d/d_max) — full when adjacent, 0 at the far corner | `--r-proximity` (off by default, try 0.02) |
 | step closer to poison | −0.1 / cell | `--r-poison-approach` |
 | eat poison | −3 | `--r-poison` |
 | die to wall / poison shrink | −3 | `--r-death` |
 | die to yourself | −5 | `--r-death-self` |
 | die with score ≥ 85% of best | +15% of best | `--r-best-ratio` / `--r-best-gain` |
+
+For GRU runs, `--r-proximity 0.02` adds a small per-step bonus for *being* near the fruit (as opposed to `--r-approach`, which pays for *getting* closer). Keep it small: 0.02 means one adjacent step ≈ 1% of a fruit, so the agent still has to eat to make progress. Large values create a farming incentive — sit next to the fruit and never eat — which the environment's no-food patience only partially punishes.
 
 `--reward-scheme ref` enables an alternative inspired by the Apache-2.0 project below (death penalty scaled by snake length, food scaled by length, symmetric distance shaping). It measured **worse** here (22.2 vs 25.6) — see [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
 
@@ -242,11 +245,14 @@ CPU 实测端到端 **12 步/秒**（GRU 256、batch 64），无状态的 `cnn3`
 | 吃到果子 | +5 | `--r-food` |
 | 长度突破本局纪录 | +8 | `--r-record` |
 | 靠近好果子 | +0.5/格 | `--r-approach` |
+| **离得近就**加分 | +k/步，k·(1 − d/d_max)：贴身给满、对角最远给 0 | `--r-proximity`（默认关，建议 0.02） |
 | 靠近坏果子 | −0.1/格 | `--r-poison-approach` |
 | 吃毒果本体 | −3 | `--r-poison` |
 | 撞墙 / 毒果缩死 | −3 | `--r-death` |
 | 撞自己 | −5 | `--r-death-self` |
 | 死亡时成绩 ≥ 历史最高 85% | +历史最高 × 15% | `--r-best-ratio` / `--r-best-gain` |
+
+GRU 跑法推荐加 `--r-proximity 0.02`：它奖励「**当前**离果子近」（`--r-approach` 奖励的是「**这一步**靠近了」）。必须给小值：0.02 表示贴身站一步约等于一颗果子的 1%，策略仍要靠吃果子推进；给大了会诱导「贴着果子绕圈不吃」——环境的无进食耐心只能部分约束这种行为。
 
 `--reward-scheme ref` 可切换到借鉴参考项目的方案（死亡惩罚随蛇长缩放、果子随蛇长增值、距离塑形对称）。实测在这套设定里**更差**（22.2 vs 25.6），详见 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
 

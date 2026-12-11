@@ -81,6 +81,10 @@ def audit(model: str, episodes: int = 20, seed: int = 777) -> dict:
                         exp += env.shape_food * d * gain
                         shaping["food"] += env.shape_food * d * gain
                         events["approach_steps"] += 1
+                if env.proximity_food and info["ate"] != "food" and env.food is not None:
+                    reward_now = dist(head, env.food)
+                    if reward_now is not None:
+                        exp += env.proximity_food * max(0.0, 1.0 - reward_now / env.max_dist) * gain
                 if info["ate"] != "poison" and poison_before is not None:
                     d = pd_poison - dist(head, poison_before)
                     if d > 0:

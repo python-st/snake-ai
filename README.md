@@ -65,6 +65,7 @@ Measured end-to-end speed: NumPy 5.3 steps/s, torch-CPU 15.9 steps/s, MLP ~700�
 | `vector` (default for MLP) | 14 | danger straight/right/left at 1 and 2 cells, heading one-hot, food direction |
 | `vector_poison` (`--obs-poison`) | 18 | the 14 above + poison direction — poison is otherwise invisible |
 | `grid` (CNN) | 4×16×16 | body / head / food / poison planes |
+| `flat` (`--obs-flat`) | 256 | whole board flattened, one code per cell. **Measured: does not learn** (0.2 vs 25.6 fruits) — an MLP has no locality, see [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) |
 
 ### Rewards
 
@@ -198,6 +199,7 @@ python render.py --model runs/dqn/best.npz --out demo.gif      # 导出 GIF
 | `vector`（MLP 默认） | 14 | 直/右/左 前 1 格与 2 格危险、朝向 one-hot、果子方向 |
 | `vector_poison`（`--obs-poison`） | 18 | 上面 14 位 + 毒果方向（否则毒果不可见） |
 | `grid`（CNN） | 4×16×16 | 蛇身/蛇头/果子/毒果 四个平面 |
+| `flat`（`--obs-flat`） | 256 | 整盘摊平, 每格一个编码。**实测学不动**（0.2 vs 25.6 个果子）—— MLP 没有局部性, 详见 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) |
 
 ### 奖励
 

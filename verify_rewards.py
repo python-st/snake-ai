@@ -46,6 +46,7 @@ def audit(model: str, episodes: int = 20, seed: int = 777) -> dict:
             pd_food = dist(head, food_before) if food_before is not None else None
             pd_poison = dist(head, poison_before) if poison_before is not None else None
             max_before = env.max_len
+            score_before = env.score   # 缩放系数按"本步开始时的得分"算 (与 env 内部一致)
 
             obs, r, done, info = env.step(int(np.argmax(agent.q_values(obs))))
             steps += 1
@@ -53,10 +54,15 @@ def audit(model: str, episodes: int = 20, seed: int = 777) -> dict:
 
             # 逐帧重算期望奖励: 死亡当步只给死亡分 (环境里死亡是直接 return 的,
             # 不会叠加靠近塑形), 其余情况按 果子/毒果 + 两个距离塑形 + 长度纪录 逐项加。
+            # 得分缩放: 奖励侧 ×(1+k·progress), 惩罚侧 ×(1−k·progress), progress 用"本步开始时"的得分
+            prog = min(1.0, score_before / env.score_ref)
+            gain = 1.0 + env.score_reward_gain * prog
+            pen = max(0.05, 1.0 - env.score_penalty_shrink * prog)
+
             exp = 0.0
             if info["death"]:
-                # 撞自己与撞墙/毒果缩死是两个不同基准; 再加上"达标奖励"
-                exp = env.reward_death_self if info["death"] == "self" else env.reward_death
+                # 撞自己与撞墙/毒果缩死是两个不同基准; 惩罚再乘以得分缩放; 最后加"达标奖励"(不缩放)
+                exp = (env.reward_death_self if info["death"] == "self" else env.reward_death) * pen
                 bonus_hist = hist  # 用本局结束前的历史最高做门槛 (与 env 内部顺序一致)
                 if bonus_hist > 0 and info["score"] >= env.bonus_best_ratio * bonus_hist:
                     exp += bonus_hist * env.bonus_best_gain
@@ -64,16 +70,16 @@ def audit(model: str, episodes: int = 20, seed: int = 777) -> dict:
                 events["death_self"] += info["death"] == "self"
             else:
                 if info["ate"] == "food":
-                    exp += env.reward_food
+                    exp += env.reward_food * gain
                     events["food"] += 1
                 elif info["ate"] == "poison":
-                    exp += env.reward_poison
+                    exp += env.reward_poison * pen
                     events["poison"] += 1
                 if info["ate"] != "food" and food_before is not None:
                     d = pd_food - dist(head, food_before)
                     if d > 0:
-                        exp += env.shape_food * d
-                        shaping["food"] += env.shape_food * d
+                        exp += env.shape_food * d * gain
+                        shaping["food"] += env.shape_food * d * gain
                         events["approach_steps"] += 1
                 if info["ate"] != "poison" and poison_before is not None:
                     d = pd_poison - dist(head, poison_before)
@@ -81,7 +87,7 @@ def audit(model: str, episodes: int = 20, seed: int = 777) -> dict:
                         exp += env.shape_poison * d
                         shaping["poison"] += env.shape_poison * d
                 if env.max_len > max_before:
-                    exp += env.reward_record
+                    exp += env.reward_record * gain
                     events["record"] += 1
 
             checked += 1

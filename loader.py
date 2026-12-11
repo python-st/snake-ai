@@ -70,6 +70,8 @@ def make_env(path: str, **env_kw):
     if len(obs_shape) == 3:
         return SnakeEnv(obs_mode="grid", **env_kw)
     # 一维但不是当前 14 维 -> 可能是更早的 39 维 rich 观测 (env_rich)
+    if len(obs_shape) == 1 and obs_shape[0] == 256:
+        return SnakeEnv(obs_mode="flat", **env_kw)
     if len(obs_shape) == 1 and obs_shape[0] == OBS_DIM + 4:
         return SnakeEnv(obs_mode="vector_poison", **env_kw)
     if len(obs_shape) == 1 and obs_shape[0] != OBS_DIM:

@@ -112,6 +112,14 @@ class SnakeEnv:
         # ---- 参考 snake-ai-master (Apache-2.0) 的三个设计, 默认全关, 不改变现有行为 ----
         # 那边把"进度"直接写进奖励幅度: 蛇越短死亡越惨, 蛇越长吃果子越值钱。理由很实在 ——
         # 小网络传不动几十步后的回报, 与其指望值函数算清"少活 200 步的代价", 不如当场给。
+        # ---- 得分驱动的幅度缩放 (需求: 分越高, 奖励越大、惩罚越小) ----
+        # progress = min(1, 得分 / score_ref)
+        #   奖励侧 ×(1 + score_reward_gain × progress): 越往后每口果子/纪录奖励越值钱
+        #   惩罚侧 ×(1 - score_penalty_shrink × progress): 越往后死一次越便宜 (下限 0.05, 不允许免费自杀)
+        # 注意: 得分 0 时两个系数都是 1.0, 所以老实验的数值与断言完全不受影响。
+        score_ref: float = 50.0,
+        score_reward_gain: float = 1.0,
+        score_penalty_shrink: float = 0.7,
         death_scale_len: float = 0.0,   # 死亡惩罚倍数 = 1 + k*(空格数/初始可长格数), k>0 时短蛇死更重
         food_scale_len: float = 0.0,    # 果子奖励倍数 = 1 + k*长度/总格数, k>0 时长蛇吃更值钱
         shape_symmetric: bool = False,  # 距离塑形对称: 远离也扣分(参考实现是 ±1/长度*0.1)
@@ -141,6 +149,9 @@ class SnakeEnv:
         # 跨回合的历史最高分, reset() 不清零 (它是"训练史"而不是"本局状态")
         self.history_best = int(history_best)
         self.shape_space = float(shape_space)
+        self.score_ref = max(1.0, float(score_ref))
+        self.score_reward_gain = float(score_reward_gain)
+        self.score_penalty_shrink = float(score_penalty_shrink)
         self.death_scale_len = float(death_scale_len)
         self.food_scale_len = float(food_scale_len)
         self.shape_symmetric = bool(shape_symmetric)
@@ -150,10 +161,15 @@ class SnakeEnv:
         self.allow_reverse = bool(allow_reverse)
         # 两种观测: vector = 14 维手写特征 (喂 MLP), grid = 4x16x16 通道图 (喂 CNN)。
         # 形状只在构造时决定一次, 上层按 obs_shape 选 policy, 训练循环不必关心具体是哪一种。
-        assert obs_mode in ("vector", "vector_poison", "grid"), obs_mode
+        assert obs_mode in ("vector", "vector_poison", "grid", "flat"), obs_mode
         self.obs_mode = obs_mode
         if obs_mode == "grid":
             self.obs_shape = (4, self.size, self.size)
+        elif obs_mode == "flat":
+            # 整个棋盘摊平成 256 维 (16*16): 每格一个编码, 于是"看得到整张棋盘"。
+            # 编码: 0=空, +0.5=蛇身, +1.0=蛇头, -1.0=果子, -0.5=毒果。
+            # 代价: MLP 失去卷积的平移不变性, 只能靠权重硬记位置 —— 所以它比 CNN 更吃数据。
+            self.obs_shape = (self.size * self.size,)
         elif obs_mode == "vector_poison":
             # 14 维 + 4 维毒果相对方向。实测: 不把毒果放进观测时, 把惩罚从 -0.5 加到 -3
             # 对"吃毒果次数"毫无影响(50 vs 69 次/60局) —— 看不见的东西罚再重也学不会。
@@ -233,6 +249,17 @@ class SnakeEnv:
     def set_history_best(self, value: float) -> None:
         self.history_best = max(0, int(value))
 
+    # 进度 0~1: 得分相对 score_ref 的比例 (封顶 1)
+    def _progress(self) -> float:
+        return min(1.0, self.score / self.score_ref)
+
+    def _reward_scale(self) -> float:
+        return 1.0 + self.score_reward_gain * self._progress()
+
+    def _penalty_scale(self) -> float:
+        # 下限 0.05: 惩罚不能缩到 0, 否则高分局可以零成本自杀
+        return max(0.05, 1.0 - self.score_penalty_shrink * self._progress())
+
     def _dist(self, x: int, y: int, cell: tuple[int, int] | None) -> int | None:
         if cell is None:
             return None
@@ -262,6 +289,8 @@ class SnakeEnv:
     def _obs(self) -> np.ndarray:
         if self.obs_mode == "grid":
             return self._obs_grid()
+        if self.obs_mode == "flat":
+            return self._obs_flat()
         hx, hy = self.body[0]
         body = set(self.body)
         n = self.size
@@ -300,6 +329,20 @@ class SnakeEnv:
                 out[16] = 1.0 if px < hx else 0.0
                 out[17] = 1.0 if px > hx else 0.0
         return np.asarray(out, dtype=np.float32)
+
+    def _obs_flat(self) -> np.ndarray:
+        """256 维整盘观测: 0 空 / +0.5 蛇身 / +1.0 蛇头 / -1.0 果子 / -0.5 毒果。"""
+        n = self.size
+        out = np.zeros(n * n, dtype=np.float32)
+        for x, y in self.body:
+            out[y * n + x] = 0.5
+        hx, hy = self.body[0]
+        out[hy * n + hx] = 1.0
+        if self.food is not None:
+            out[self.food[1] * n + self.food[0]] = -1.0
+        if self.poison is not None:
+            out[self.poison[1] * n + self.poison[0]] = -0.5
+        return out
 
     def _obs_grid(self) -> np.ndarray:
         """4 通道网格: 0=蛇身, 1=蛇头, 2=果子, 3=毒果。供卷积网络使用。"""
@@ -363,6 +406,9 @@ class SnakeEnv:
         self.body.insert(0, (nx, ny))
         # 奖励从 0 起步逐项累加; step_penalty 默认 0, 调正数等于逼策略尽快吃到东西 (会牺牲安全性)。
         reward = self.step_penalty
+        # 缩放系数按"本步开始时的得分"算, 一旦定下整步复用 ——
+        # 否则吃到果子的那一步会因为 score 已 +1 而给自己加价, 第一步果子就成了 5.1 而不是 5。
+        gain = self._reward_scale()
 
         # 毒果: 长度 -3 (与文档里的规格一致), 缩完低于 min_len 直接死。
         # 注意"缩完仍存活"才给 reward_poison (-0.5); 缩死走 _dead, 只给 -3, 不会两个都拿 ——
@@ -377,7 +423,7 @@ class SnakeEnv:
                     self.body = self.body[:new_len]
                 return self._dead(info, "poison_shrink")
             self.body = self.body[:new_len]
-            reward += self.reward_poison
+            reward += self.reward_poison * self._penalty_scale()
         # 普通果子: 分数 +1, 超时计数清零, 身体不 pop 于是长度 +1; 再补一个新果子 (可能附带一个毒果)。
         # 这里只给 reward_food (+5)。同一步稍后还会因为长度变大触发 reward_record (+8),
         # 两项相加 = +13, 这就是"一次成长"的实际回报 —— 改其中一项时记得它们是一起生效的。
@@ -387,7 +433,7 @@ class SnakeEnv:
             food_gain = self.reward_food
             if self.food_scale_len:
                 food_gain *= 1.0 + self.food_scale_len * (len(self.body) / self.cells)
-            reward += food_gain
+            reward += food_gain * gain
             info["ate"] = "food"
             self.food = self._spawn_cell()
             self._maybe_spawn_poison()
@@ -410,9 +456,9 @@ class SnakeEnv:
         if info["ate"] != "food" and self.food is not None and prev_food_d is not None:
             delta = prev_food_d - self._dist(nx, ny, self.food)
             if self.shape_symmetric:
-                reward += self.shape_food * delta   # 靠近 +, 远离 -
+                reward += self.shape_food * delta * gain   # 靠近 +, 远离 -
             elif delta > 0:
-                reward += self.shape_food * delta
+                reward += self.shape_food * delta * gain
         # 毒果塑形同理, 但系数是负的: 只惩罚"靠近毒果", 远离给 0。
         # 系数只有 -0.1: 毒果位置**不在 14 维观测里**, 罚太重等于要求策略对一个看不见的东西
         # 负责, 梯度会变成噪声; 靠近只是"轻提醒", 真正的约束靠本体惩罚 (-3, 与撞墙同级)。
@@ -440,7 +486,7 @@ class SnakeEnv:
         # 于是"毒果缩身 -> 重新长回旧纪录"这段路只有 +5/果子, 没有 +8 —— 这也是对吃毒果的隐性惩罚。
         if len(self.body) > self.max_len:
             self.max_len = len(self.body)
-            reward += self.reward_record
+            reward += self.reward_record * gain
 
         info["length"] = len(self.body)
         info["score"] = self.score
@@ -478,6 +524,8 @@ class SnakeEnv:
     def _dead(self, info, reason: str):
         # 撞自己 vs 撞墙/毒果缩死用不同的基准惩罚
         base = self.reward_death_self if reason == "self" else self.reward_death
+        # 得分越高惩罚越轻 (progress 越大, 系数越小)
+        base *= self._penalty_scale()
         if self.death_scale_len:
             # len 越接近初始长度 -> 空格越多 -> 倍数越大; 长到快满盘时倍数回到 1
             room = max(0.0, (self.cells - len(self.body)) / max(1.0, self.cells - self.init_len))

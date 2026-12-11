@@ -47,6 +47,9 @@ def parse_args():
     p.add_argument("--r-record", type=float, default=8.0, help="长度突破本局纪录")
     p.add_argument("--r-poison", type=float, default=-3.0, help="吃毒果本体 (与撞墙同级)")
     p.add_argument("--r-death-self", type=float, default=-5.0, help="撞自己 (比撞墙更重)")
+    p.add_argument("--score-ref", type=float, default=50.0, help="得分缩放的参考分 (到它就拉满)")
+    p.add_argument("--score-gain", type=float, default=1.0, help="奖励放大系数; 0 = 关闭")
+    p.add_argument("--score-shrink", type=float, default=0.7, help="惩罚缩小系数; 0 = 关闭")
     p.add_argument("--reward-scheme", choices=("mine", "ref"), default="mine",
                    help="mine=当前方案; ref=借鉴 snake-ai-master: 死亡惩罚随蛇长放大、果子随蛇长增值、塑形对称")
     p.add_argument("--r-best-ratio", type=float, default=0.85, help="达标奖励门槛: 历史最高 × 该比例")
@@ -54,6 +57,8 @@ def parse_args():
     p.add_argument("--r-space", type=float, default=0.0, help="可达空间每增减一格的奖励")
     p.add_argument("--step-penalty", type=float, default=0.0)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--obs-flat", action="store_true",
+                   help="256 维整盘观测 (16*16, 每格一个编码), 只对 --policy mlp 有效")
     p.add_argument("--obs-poison", action="store_true",
                    help="把毒果方向加进观测 (14 -> 18 维, 只对 --policy mlp 有效; CNN 网格本来就有毒果通道)")
     p.add_argument("--backend", choices=("numpy", "torch"), default="numpy",
@@ -83,7 +88,8 @@ def make_env(args, seed):
         seed=seed,
         # 观测模式必须与策略配套: cnn 吃 (4, 16, 16) 网格, mlp 吃 14 维向量
         obs_mode=("grid" if args.policy in ("cnn", "cnn3")
-                  else ("vector_poison" if getattr(args, "obs_poison", False) else "vector")),
+                  else ("flat" if getattr(args, "obs_flat", False)
+                        else ("vector_poison" if getattr(args, "obs_poison", False) else "vector"))),
         p_poison=args.p_poison,
         step_penalty=args.step_penalty,
         reward_food=args.r_food,
@@ -96,6 +102,9 @@ def make_env(args, seed):
         bonus_best_ratio=args.r_best_ratio,
         bonus_best_gain=args.r_best_gain,
         shape_space=args.r_space,
+        score_ref=getattr(args, "score_ref", 50.0),
+        score_reward_gain=getattr(args, "score_gain", 1.0),
+        score_penalty_shrink=getattr(args, "score_shrink", 0.7),
         **(dict(death_scale_len=7.0, food_scale_len=1.0, shape_symmetric=True)
            if getattr(args, "reward_scheme", "mine") == "ref" else {}),
     )

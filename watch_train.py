@@ -65,6 +65,9 @@ def to_argparse():
     p.add_argument("--r-record", type=float, default=8.0)
     p.add_argument("--r-poison", type=float, default=-3.0)
     p.add_argument("--r-death-self", type=float, default=-5.0)
+    p.add_argument("--score-ref", type=float, default=50.0, help="得分缩放的参考分 (到它就拉满)")
+    p.add_argument("--score-gain", type=float, default=1.0, help="奖励放大系数; 0 = 关闭")
+    p.add_argument("--score-shrink", type=float, default=0.7, help="惩罚缩小系数; 0 = 关闭")
     p.add_argument("--reward-scheme", choices=("mine", "ref"), default="mine",
                    help="mine=当前方案; ref=借鉴 snake-ai-master: 长度缩放 + 对称塑形")
     p.add_argument("--r-best-ratio", type=float, default=0.85)
@@ -72,6 +75,8 @@ def to_argparse():
     p.add_argument("--speed", type=int, default=1, help="每帧走几步")
     p.add_argument("--fps", type=int, default=20)
     p.add_argument("--out", type=str, default="runs/live")
+    p.add_argument("--obs-flat", action="store_true",
+                   help="256 维整盘观测 (只对 --policy mlp 有效)")
     p.add_argument("--fresh", action="store_true", help="忽略已有权重, 从头训练")
     p.add_argument("--no-train", action="store_true", help="只观察不训练")
     p.add_argument("--selftest", type=int, default=0,
@@ -140,6 +145,9 @@ class LiveTrainer:
             shape_food=a.r_approach, shape_poison=a.r_poison_approach, reward_record=a.r_record,
             reward_poison=a.r_poison, reward_death_self=a.r_death_self,
             bonus_best_ratio=a.r_best_ratio, bonus_best_gain=a.r_best_gain,
+            score_ref=getattr(a, "score_ref", 50.0),
+            score_reward_gain=getattr(a, "score_gain", 1.0),
+            score_penalty_shrink=getattr(a, "score_shrink", 0.7),
             **(dict(death_scale_len=7.0, food_scale_len=1.0, shape_symmetric=True)
                if getattr(a, "reward_scheme", "mine") == "ref" else {}),
         )
@@ -166,7 +174,9 @@ class LiveTrainer:
                          lr=a.lr, gamma=a.gamma, batch_size=a.batch_size,
                          buffer_size=a.buffer_size, target_sync=a.target_sync, clip_norm=a.clip_norm,
                          eps_decay=a.eps_decay, n_step=a.n_step, seed=a.seed)
-        env = SnakeEnv(obs_mode="grid" if a.policy in ("cnn", "cnn3") else "vector", **env_kw)
+        obs_mode = ("grid" if a.policy in ("cnn", "cnn3")
+                    else ("flat" if getattr(a, "obs_flat", False) else "vector"))
+        env = SnakeEnv(obs_mode=obs_mode, **env_kw)
         return env, agent, False
 
     def _load_state(self):

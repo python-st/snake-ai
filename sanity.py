@@ -98,18 +98,21 @@ def test_rewards():
     assert abs(r - 13.0) < 1e-6, (r, info)
     print("[reward] 吃果子 +5 + 长度突破 +8 = +13 ok")
 
-    # 第二次吃到果子仍然是新纪录 -> 又是 +13
+    # 再吃两个果子: 得分缩放生效后, 奖励 = 13 × (1 + 本步开始时的得分/50), 不再恒为 13
     env.food = (env.body[0][0] + 1, env.body[0][1])
     env.poison = None
     _o, r, done, info = env.step(1)
     env.food = (env.body[0][0] + 1, env.body[0][1])
     env.poison = None
+    score_before = env.score
     _o, r, done, info = env.step(1)
     if done:
-        print("[reward] 第二次果子路径被身体挡住, 跳过 (不影响结论)")
+        print("[reward] 第三次果子路径被身体挡住, 跳过 (不影响结论)")
     else:
-        assert abs(r - 13.0) < 1e-6, (r, info)
-        print("[reward] 连续两次新纪录各 +13 ok")
+        expect = 13.0 * (1.0 + score_before / 50.0)
+        assert abs(r - expect) < 1e-6, (r, expect, info)
+        assert r > 13.0, r
+        print(f"[reward] 吃果子奖励随得分增长 ok ({r:.2f} = 13 × {1 + score_before / 50:.2f})")
 
     # 离好果子更近: +0.5
     env = SnakeEnv(seed=21, p_poison=0.0)
@@ -189,8 +192,11 @@ def test_reward_death_split_and_bonus():
     env.body = [(15, 5), (14, 5), (13, 5)]
     env.dir = 1
     _o, r, _d, info = env.step(1)
-    assert abs(info["bonus_best"] - 6.0) < 1e-9 and abs(r - 3.0) < 1e-9, (r, info)
-    print("[reward] 达标奖励: 36/40 -> -3 +6 = +3 ok")
+    # 得分缩放后, 死亡惩罚要乘 _penalty_scale(); 达标奖励是"额外给的", 不参与缩放
+    expect = -3.0 * env._penalty_scale() + 6.0
+    assert abs(info["bonus_best"] - 6.0) < 1e-9, info
+    assert abs(r - expect) < 1e-9, (r, expect)
+    print(f"[reward] 达标奖励: 36/40 -> {expect:.2f} (惩罚 -3×{env._penalty_scale():.2f} + 达标 +6) ok")
 
     # 不达标: 33 < 34 -> 只有 -3
     env = SnakeEnv(seed=0, p_poison=0.0)
@@ -198,7 +204,8 @@ def test_reward_death_split_and_bonus():
     env.body = [(15, 5), (14, 5), (13, 5)]
     env.dir = 1
     _o, r, _d, info = env.step(1)
-    assert abs(r + 3.0) < 1e-6 and info["bonus_best"] == 0.0, (r, info)
+    expect = -3.0 * env._penalty_scale()
+    assert abs(r - expect) < 1e-6 and info["bonus_best"] == 0.0, (r, expect)
     print("[reward] 未达标 (33/40) 不给达标奖励 ok")
 
     # history_best 不随 reset 清零, 且只有超过才更新
@@ -435,6 +442,40 @@ def test_poison_obs():
     print("[env] 18 维观测 (14 基础 + 4 毒果方向) ok")
 
 
+def test_flat_obs_and_score_scale():
+    # ① 256 维整盘观测: 每格一个编码, 头/身/果/毒 各占一个不同值
+    env = SnakeEnv(seed=0, obs_mode="flat")
+    obs = env.reset(seed=0)
+    assert obs.shape == (256,), obs.shape
+    n = env.size
+    hx, hy = env.body[0]
+    assert obs[hy * n + hx] == 1.0                       # 头
+    body_vals = [obs[y * n + x] for x, y in env.body[1:]]
+    assert all(v == 0.5 for v in body_vals), body_vals   # 身
+    assert obs[env.food[1] * n + env.food[0]] == -1.0    # 果子
+    print(f"[env] 256 维整盘观测 ok (非零 {int((obs != 0).sum())} 格)")
+
+    # ② 得分缩放: 0 分时系数=1 (老数值不变), 分越高奖励越大、惩罚越小
+    e = SnakeEnv(seed=0, p_poison=0.0)
+    assert e._reward_scale() == 1.0 and e._penalty_scale() == 1.0
+    e.score = 25
+    assert abs(e._reward_scale() - 1.5) < 1e-9, e._reward_scale()
+    assert abs(e._penalty_scale() - 0.65) < 1e-9, e._penalty_scale()
+    e.score = 999
+    assert e._penalty_scale() >= 0.05                   # 惩罚不允许缩到 0
+    # 实际生效: 同一步, 25 分时果子奖励是 0 分时的 1.5 倍
+    def food_reward(score):
+        env2 = SnakeEnv(seed=0, p_poison=0.0)
+        env2.score = score
+        env2.max_len = 30                                # 避开纪录奖励干扰
+        env2.food = (env2.body[0][0] + 1, env2.body[0][1])
+        _o, r, _d, _i = env2.step(1)
+        return r
+    r0, r25 = food_reward(0), food_reward(25)
+    assert abs(r25 / r0 - 1.5) < 1e-6, (r0, r25)
+    print(f"[reward] 得分缩放 ok (0 分 {r0:.2f} -> 25 分 {r25:.2f}, 惩罚 1.0 -> 0.65)")
+
+
 def test_function_fit():
     # 梯度正确不等于"能训练": 学习率尺度、Adam 写法也可能错。
     # 让网络拟合一个固定映射, 损失掉到 1/20 以下说明优化器与反向传播配套可用。
@@ -487,6 +528,7 @@ if __name__ == "__main__":
     test_grid_obs()
     test_poison_obs()
     test_nstep_bootstrap()
+    test_flat_obs_and_score_scale()
     test_function_fit()
     test_agent_shapes()
     print("\n所有自检通过")

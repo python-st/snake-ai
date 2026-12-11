@@ -169,6 +169,10 @@ class LiveTrainer:
                 print(f"[warn] 读取旧权重失败, 改为从头训练: {exc}")
         # 新建时的网络形状由 --policy 决定: cnn = (4,16,16) 网格, mlp = (14,) 向量;
         # 下面的 env 观测模式必须跟着一起切, 否则 obs_shape 和网络输入维度对不上。
+        # cnn_gru 只有 PyTorch 实现: 忘了加 --backend torch 时自动纠正, 而不是让人对着报错猜
+        if a.policy == "cnn_gru" and getattr(a, "backend", "numpy") != "torch":
+            print("[info] cnn_gru 需要 PyTorch, 已自动切换 --backend torch --device cpu")
+            a.backend, a.device = "torch", "cpu"
         agent = DQNAgent(obs_shape=(4, 16, 16) if a.policy in ("cnn", "cnn3", "cnn_gru") else (14,),
                          policy=a.policy, cnn_c1=getattr(a, "c1", 16),
                          cnn_gru_hidden=getattr(a, "gru", 256),

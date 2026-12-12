@@ -76,6 +76,8 @@ def parse_args():
     p.add_argument("--gru", type=int, default=256, help="GRU 隐藏维度 (仅 --policy cnn_gru)")
     p.add_argument("--policy", choices=("mlp", "cnn", "cnn3", "cnn_gru"), default="cnn",
                    help="cnn=4x16x16 网格 -> conv -> 512 全连接; mlp=旧的 14 维")
+    p.add_argument("--resume", action="store_true",
+                   help="从 <out>/last.npz 继续训练 (步数/epsilon/优化器状态接着上次)")
     p.add_argument("--tb", action="store_true",
                    help="同时写 TensorBoard 日志到 <out>/tb (tensorboard --logdir <out>/tb)")
     p.add_argument("--out", type=str, default="runs/dqn")
@@ -303,11 +305,22 @@ def main():
             w.writeheader()
             w.writerows(log_rows)
 
+    # 续训: 权重 + 调度 + 进度一起从 last.npz 恢复, 然后再往 args.steps 上叠加
+    start_step = 0
+    if getattr(args, "resume", False):
+        ck = os.path.join(args.out, "last.npz")
+        if os.path.exists(ck):
+            agent.load(ck)
+            start_step = agent.env_steps
+            print(f"[resume] {ck}: 从第 {start_step} 步接着练, ε={agent.epsilon(start_step):.3f}")
+        else:
+            print(f"[resume] 没找到 {ck}, 当作从零开始")
+
     # 起始横幅把"策略/观测形状/学习率/预算/输出目录"打出来, 隔很久翻日志也能一眼认出这份曲线是什么配方
     print(f"[start] policy={args.policy} obs={env.obs_shape} lr={args.lr} budget={args.steps} 步 -> {args.out}")
     # step 是 1-based 的环境步数: 后面所有 step % N 的周期判断都依赖它,
     # 也让 agent.epsilon(step) 的语义直观 (第几步就走多少退火)。
-    for step in range(1, args.steps + 1):
+    for step in range(start_step + 1, start_step + args.steps + 1):
         # ε 随与环境交互的步数退火, 与 --train-every 无关
         eps = agent.epsilon(step)
         a = agent.act(obs, eps)

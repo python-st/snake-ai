@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import deque
 
+import os
+
 import numpy as np
 
 from cnn import CNN, CNN3
@@ -401,7 +403,11 @@ class DQNAgent:
         # 为什么 lr/gamma/n_step 也要一起存: 下一次训练的默认超参未必等于当年那次 run 的,
         # 只恢复权重会让续训悄悄换一套超参 —— ε 从 1.0 重来会把已学策略用随机动作冲掉,
         # 而 γ/n_step 一变, 回报的折扣口径就变了, 存下来的 Q 值尺度直接对不上。
-        np.savez_compressed(path, **payload)
+        # 原子写: 直接写目标文件时, 进程在写入中途被杀会留下"半个 zip", 下次 --resume 直接 BadZipFile。
+        # 先写同目录临时文件再 os.replace (同盘 rename 是原子的), 于是目标文件要么是旧的完整版, 要么是新的完整版。
+        tmp = f"{path}.tmp.npz"
+        np.savez_compressed(tmp, **payload)
+        os.replace(tmp, path)
 
     # 从存档恢复: 先校验形状, 再原地写权重, 最后对齐 target 并接上训练进度
     def load(self, path: str) -> None:

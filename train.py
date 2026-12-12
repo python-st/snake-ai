@@ -312,6 +312,10 @@ def main():
         if os.path.exists(ck):
             agent.load(ck)
             start_step = agent.env_steps
+            # 吞吐统计的基准也要跟着挪: 否则续训的第一条日志会把
+            # "0 -> 150000" 这一整段步数当成一个区间的步数, 打出 1580 it/s 这种不可能的数
+            last_total = float(start_step)
+            t0 = time.time()
             print(f"[resume] {ck}: 从第 {start_step} 步接着练, ε={agent.epsilon(start_step):.3f}")
         else:
             print(f"[resume] 没找到 {ck}, 当作从零开始")

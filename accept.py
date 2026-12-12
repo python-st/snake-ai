@@ -292,6 +292,13 @@ def watch_train_check():
         app.draw_deaths()
         assert app.chart_canvas.winfo_exists() and app.death_canvas.winfo_exists()
         assert app.episodes >= 1 and app.total_steps >= 400
+        # --speed 是"仿真限速": 每帧必须严格推进 N 步 (不是绘图节流, 也不许"能多走就多走")
+        app.spf = 3
+        before = app.total_steps
+        for _ in range(5):
+            app.tick()
+        moved = app.total_steps - before
+        assert moved == 15, f"--speed 3 跑 5 帧应推进 15 步, 实际 {moved}"
         assert len(app.loss_hist) > 250, len(app.loss_hist)
         app.on_close()
     finally:

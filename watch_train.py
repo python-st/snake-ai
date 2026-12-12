@@ -81,7 +81,8 @@ def to_argparse():
                    help="mine=当前方案; ref=借鉴 snake-ai-master: 长度缩放 + 对称塑形")
     p.add_argument("--r-best-ratio", type=float, default=0.85)
     p.add_argument("--r-best-gain", type=float, default=0.15)
-    p.add_argument("--speed", type=int, default=1, help="每帧走几步")
+    p.add_argument("--speed", type=int, default=1,
+                   help="每帧严格走几步 (仿真限速, 不是绘图节流); 0 = 不限速, 一帧里按时间预算尽量多走")
     p.add_argument("--fps", type=int, default=20)
     p.add_argument("--out", type=str, default="runs/live")
     p.add_argument("--obs-flat", action="store_true",
@@ -108,8 +109,9 @@ class LiveTrainer:
         # 否则会把上一个模型的回合数/死因统计贴到一条全新的蛇上。
         self.env, self.agent, self.loaded = self._build()
         self.obs = self.env.reset(seed=args.seed)
-        # spf = 每帧走几步 (steps per frame)。下限 1: 0 会让 tick 空转; 上限在 set_speed 里卡 256。
-        self.spf = max(1, int(args.speed))
+        # spf = 每帧严格走几步 (steps per frame)。0 = 不限速 (按时间预算装满一帧)。
+        # 这是"仿真限速": 决定每帧真正推进多少环境步, 与绘制无关 —— 绘制始终每帧一次。
+        self.spf = max(0, int(args.speed))
         self.train_on = not args.no_train
         self.greedy = False
         self.paused = False
@@ -231,8 +233,11 @@ class LiveTrainer:
 
         bar = tk.Frame(r)
         bar.pack(side="bottom", fill="x")
-        for label, cmd in (("暂停/继续", self.toggle_pause), ("慢一点", lambda: self.set_speed(self.spf / 2)),
-                           ("快一点", lambda: self.set_speed(self.spf * 2)),
+        # 慢: 至少到 1 步/帧 (1//2=0 会被当成"不限速", 那是加速不是减速)
+        # 快: 从"不限速"(0) 按一次直接回到 2 步/帧, 否则 0*2 还是 0 会卡住
+        for label, cmd in (("暂停/继续", self.toggle_pause),
+                           ("慢一点", lambda: self.set_speed(max(1, self.spf // 2))),
+                           ("快一点", lambda: self.set_speed(2 if self.spf == 0 else self.spf * 2)),
                            ("只观察", self.toggle_train), ("ε 归零", self.toggle_greedy),
                            ("保存", self.save), ("从头训练", self.restart),
                            ("纵轴 固定/自适应", self.toggle_axis)):
@@ -304,9 +309,9 @@ class LiveTrainer:
         if k == "space":
             self.toggle_pause()
         elif k in ("plus", "equal", "KP_Add"):
-            self.set_speed(self.spf * 2)
+            self.set_speed(2 if self.spf == 0 else self.spf * 2)
         elif k in ("minus", "KP_Subtract"):
-            self.set_speed(self.spf / 2)
+            self.set_speed(max(1, self.spf // 2))
         elif k in ("g", "G"):
             self.toggle_greedy()
         elif k in ("t", "T"):
@@ -325,9 +330,9 @@ class LiveTrainer:
         self.draw()
 
     def set_speed(self, value):
-        # 上下限 1~256 步/帧: 0 会空转, 太大则一帧要算几百步, 界面会明显卡顿。
-        # 按钮传 spf/2、spf*2, 靠这里取整 + 夹紧, 于是速度自然落在 1,2,4,8... 上。
-        self.spf = int(min(256, max(1, value)))
+        # 范围 0~256 步/帧: 0 = 不限速, 太大则一帧要算几百步, 界面会明显卡顿。
+        # 调用方已把 0 和 1 的边界处理好, 这里只负责夹紧到 0~256。
+        self.spf = int(min(256, max(0, value)))
         self.draw()
 
     def toggle_train(self):
@@ -451,16 +456,20 @@ class LiveTrainer:
         # 剩下的 38ms 全在等定时器, 白白浪费。所以这里改成"时间预算":
         # 一帧内尽量多走几步 (最多占 80% 的帧周期), 但每帧仍然只重绘一次, 画面不变慢。
         if not self.paused:
-            budget = max(0.002, (1.0 / max(1, self.args.fps)) * 0.8)
-            t_end = time.perf_counter() + budget
-            done = 0
-            while True:
-                self.step_once()
-                done += 1
-                if done >= max(1, self.spf) and time.perf_counter() >= t_end:
-                    break
-                if done >= 200:   # 上限: 一帧最多 200 步, 防止窗口拖不动时整帧卡死
-                    break
+            if self.spf > 0:
+                # 严格 N 步/帧: 一帧就推进 N 步, 多了不走、少了也会走满 —— 这是仿真限速, 可复现。
+                for _ in range(self.spf):
+                    self.step_once()
+            else:
+                # 0 = 不限速: 用掉这一帧 80% 的时间窗, 能走多少走多少 (绘制仍然一帧一次)
+                budget = max(0.002, (1.0 / max(1, self.args.fps)) * 0.8)
+                t_end = time.perf_counter() + budget
+                done = 0
+                while True:
+                    self.step_once()
+                    done += 1
+                    if time.perf_counter() >= t_end or done >= 200:
+                        break
             self.draw()
             now = time.time()
             # 真实吞吐统计: 界面上的"步/秒"与"回合/分"是在这里量的, 不是猜的。
@@ -564,7 +573,7 @@ class LiveTrainer:
                   f"本局 {self.env.steps} 步   总步数 {self.total_steps:,}   回合 {self.episodes}   "
                   f"ε {eps:.3f}   近50局均 {avg50:.1f}   最高 {self.best}\n"
                   f"loss {loss:.4f}   Q均值 {self.last_q:.2f}   上局死因 {self.last_death}   "
-                  f"速度 {self.spf} 步/帧 ≈ {self.sps:.0f} 步/秒   回合/分 {self.epm:.1f}   "
+                  f"{('不限速' if self.spf == 0 else f'速度 {self.spf} 步/帧')} ≈ {self.sps:.0f} 步/秒   回合/分 {self.epm:.1f}   "
                   f"({self.agent.policy.upper()} {self.env.obs_shape} {self.agent.backend}"
                   f"{'/' + self.agent.online.device_name if self.agent.backend == 'torch' else ''})")
         )

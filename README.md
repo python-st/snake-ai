@@ -128,7 +128,7 @@ Scalars: `train/{loss,grad_norm,mean_q,score100,epsilon,sps}` and `eval/{score,m
 
 ### Live UI
 
-Three windows: resizable game board (scales with the window, never distorts), a separate score-curve window (y-axis fixed 0–255 or auto, toggle with `Y`), and a separate cause-of-death table. The head shows its facing direction via a pupil; the body is a head-to-tail gradient. Closing the app saves weights **and** the ε schedule, so the next launch continues instead of restarting from ε=1.0.
+`--speed N` is a **simulation** limit: exactly N environment steps advance per frame (verified by an assertion in `accept.py`), and the board still redraws once per frame. `--speed 0` means "unlimited": each frame spends up to 80% of its time budget stepping. Three windows: resizable game board (scales with the window, never distorts), a separate score-curve window (y-axis fixed 0–255 or auto, toggle with `Y`), and a separate cause-of-death table. The head shows its facing direction via a pupil; the body is a head-to-tail gradient. Closing the app saves weights **and** the ε schedule, so the next launch continues instead of restarting from ε=1.0.
 
 ### Build a standalone exe
 
@@ -298,7 +298,7 @@ tensorboard --logdir runs/tb
 
 ### 实时界面
 
-三个窗口：可缩放棋盘（随窗口自适应、不变形）、独立的得分曲线窗口（纵轴固定 0~255 或自适应，按 `Y` 切换）、独立的死因统计表。蛇头用瞳孔指示朝向，蛇身从头到尾渐变。关闭时同时保存权重**和 ε 调度**，下次启动接着练，不会退回 ε=1.0 重新开始。
+`--speed N` 是**仿真限速**：每帧严格推进 N 个环境步（`accept.py` 里有断言守着），棋盘仍然每帧只重绘一次。`--speed 0` 才是「不限速」：每帧在 80% 的时间预算内能走多少走多少。三个窗口：可缩放棋盘（随窗口自适应、不变形）、独立的得分曲线窗口（纵轴固定 0~255 或自适应，按 `Y` 切换）、独立的死因统计表。蛇头用瞳孔指示朝向，蛇身从头到尾渐变。关闭时同时保存权重**和 ε 调度**，下次启动接着练，不会退回 ε=1.0 重新开始。
 
 ### 打包 exe
 

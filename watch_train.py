@@ -50,7 +50,7 @@ def to_argparse():
     p.add_argument("--c3", type=int, default=32, help="CNN 第三层卷积通道数 (cnn3/cnn_gru)")
     p.add_argument("--threads", type=int, default=0, help="torch CPU 线程数, 0 = 自动")
     p.add_argument("--fast", action="store_true",
-                   help="速度预设: train-every 4 + 8 线程 + 小网络 (约 7 倍速)")
+                   help="速度预设: train-every 4 + 8 线程 (实测 23 -> 85 步/秒)")
     p.add_argument("--fc", type=int, default=256, help="CNN 全连接宽度; 0 = 展平后直接出 Q 值")
     p.add_argument("--policy", choices=("cnn", "cnn3", "mlp", "cnn_gru"), default="cnn")
     p.add_argument("--gru", type=int, default=256, help="GRU 隐藏维度 (仅 --policy cnn_gru)")

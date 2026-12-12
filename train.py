@@ -39,7 +39,7 @@ def parse_args():
     # CNN 的前向/反向比环境慢一个数量级, 这时调到 4~8 通常净赚; MLP 一般保持 1。
     p.add_argument("--threads", type=int, default=0, help="torch CPU 线程数, 0 = 自动 (核数, 上限 8)")
     p.add_argument("--fast", action="store_true",
-                   help="速度预设: train-every 4 + 8 线程 + 小网络 (约 10 倍速, 每单位经验学得少一些)")
+                   help="速度预设: train-every 4 + 8 线程 (实测 23 -> 85 步/秒; 每 4 步更新一次)")
     p.add_argument("--train-every", type=int, default=1,
                    help="每 N 个环境步做一次梯度更新 (CNN 慢时调到 4~8 换更高环境吞吐)")
     p.add_argument("--p-poison", type=float, default=0.35)
@@ -248,6 +248,7 @@ def main():
         # 实测: te=4 时把网络从 16/64/32+fc256 缩到 8/32/16+fc128 只快 2% (83 vs 85 步/秒),
         # 瓶颈已经不在算子而在每步的固定开销 —— 所以不再偷偷缩小网络, 白丢容量。
         print(f"[fast] train-every={args.train_every}, threads={getattr(args, 'threads', 0)}")
+
 
     env = make_env(args, args.seed)
     agent = DQNAgent(

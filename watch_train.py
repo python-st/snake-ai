@@ -49,6 +49,10 @@ def to_argparse():
     p.add_argument("--c2", type=int, default=64, help="CNN 第二层卷积通道数 (与 train.py 对齐)")
     p.add_argument("--c3", type=int, default=32, help="CNN 第三层卷积通道数 (cnn3/cnn_gru)")
     p.add_argument("--threads", type=int, default=0, help="torch CPU 线程数, 0 = 自动")
+    p.add_argument("--r-scale", type=float, default=1.0,
+                   help="奖励整体缩放: 0.1 把 O(10) 拉到 O(1), 配合 --huber 1 才稳定 (不改变最优策略)")
+    p.add_argument("--huber", type=float, default=1.0,
+                   help="Huber 损失的 δ; 奖励量级 O(10) 时 δ=1 会让梯度长期处于线性区, 建议 10")
     p.add_argument("--fast", action="store_true",
                    help="速度预设: train-every 4 + 8 线程 (实测 23 -> 85 步/秒)")
     p.add_argument("--fc", type=int, default=256, help="CNN 全连接宽度; 0 = 展平后直接出 Q 值")
@@ -159,6 +163,7 @@ class LiveTrainer:
             reward_poison=a.r_poison, reward_death_self=a.r_death_self,
             bonus_best_ratio=a.r_best_ratio, bonus_best_gain=a.r_best_gain,
             proximity_food=getattr(a, "r_proximity", 0.0),
+            reward_scale=getattr(a, "r_scale", 1.0),
             score_ref=getattr(a, "score_ref", 50.0),
             score_reward_gain=getattr(a, "score_gain", 1.0),
             score_penalty_shrink=getattr(a, "score_shrink", 0.7),
@@ -186,6 +191,7 @@ class LiveTrainer:
         agent = DQNAgent(obs_shape=(4, 16, 16) if a.policy in ("cnn", "cnn3", "cnn_gru") else (14,),
                          policy=a.policy, cnn_c1=getattr(a, "c1", 16),
                          cnn_gru_hidden=getattr(a, "gru", 256),
+                         huber=getattr(a, "huber", 1.0),
                          threads=getattr(a, "threads", 0),
                          cnn_c2=getattr(a, "c2", 32), cnn_c3=getattr(a, "c3", 32),
                          cnn_fc=getattr(a, "fc", 512),
@@ -669,6 +675,11 @@ class LiveTrainer:
 
 def main():
     args = to_argparse()
+    # --selftest 是"跑几步验证程序没坏", 绝不能碰真实存档:
+    # 之前它沿用默认 --out=runs/live, 退出时保存, 直接把一份 15 万步的模型覆盖成了 12 步的空壳。
+    if getattr(args, "selftest", 0):
+        args.out = os.path.join("runs", "_selftest")
+        print(f"[自检] 存档目录临时改为 {args.out}（不会覆盖 runs/live）")
     # --fast: 只在用户没显式指定时才覆盖
     d = getattr(args, "_defaults", {})
     if getattr(args, "fast", False):

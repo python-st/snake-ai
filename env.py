@@ -124,6 +124,11 @@ class SnakeEnv:
         #   奖励侧 ×(1 + score_reward_gain × progress): 越往后每口果子/纪录奖励越值钱
         #   惩罚侧 ×(1 - score_penalty_shrink × progress): 越往后死一次越便宜 (下限 0.05, 不允许免费自杀)
         # 注意: 得分 0 时两个系数都是 1.0, 所以老实验的数值与断言完全不受影响。
+        # 奖励整体缩放: 只改价值尺度, 不改任何奖励项之间的比例, 所以最优策略不变。
+        # 为什么需要: 我们的奖励是 O(10) 量级 (一次成长 +16), 而 Huber δ=1 在误差 ~40 时处于线性区,
+        # 梯度大小与误差无关 -> 长期等于用一个没收敛的大步长去追一个越来越大的目标,
+        # 实测 Q 均值从 38 一路涨到 83、评估从 4.25 掉到 1.15。缩到 O(1) 后 δ=1 才回到二次区。
+        reward_scale: float = 1.0,
         score_ref: float = 50.0,
         score_reward_gain: float = 1.0,
         score_penalty_shrink: float = 0.7,
@@ -159,6 +164,7 @@ class SnakeEnv:
         # 跨回合的历史最高分, reset() 不清零 (它是"训练史"而不是"本局状态")
         self.history_best = int(history_best)
         self.shape_space = float(shape_space)
+        self.reward_scale = float(reward_scale)
         self.score_ref = max(1.0, float(score_ref))
         self.score_reward_gain = float(score_reward_gain)
         self.score_penalty_shrink = float(score_penalty_shrink)
@@ -509,6 +515,10 @@ class SnakeEnv:
 
         info["length"] = len(self.body)
         info["score"] = self.score
+        # 统一缩放: 放在所有奖励项算完之后、任何 return 之前, 保证三处出口口径一致。
+        # 只改尺度不改比例, 最优策略不变; 目的只是把价值拉回 Huber δ 合适的量级。
+        if self.reward_scale != 1.0:
+            reward *= self.reward_scale
 
         # 果子抽不出来 (空格已被蛇身占满) = 通关: 用 death="win" 标记, 因为它确实"结束了",
         # 而不是把棋盘尺寸不够这种环境 bug 伪装成一次超时截断。
@@ -556,7 +566,10 @@ class SnakeEnv:
         info["truncated"] = False
         info["length"] = len(self.body)
         info["bonus_best"] = bonus
-        return self._obs(), base + bonus, True, info
+        # 死亡是独立出口 (不经过 step() 末尾那段统一缩放), 这里也要乘同一个系数,
+        # 否则 reward_scale=0.1 时"果子 0.8 / 死亡 -3.0" 会把惩罚放大 10 倍, 策略直接变保守。
+        total = (base + bonus) * self.reward_scale
+        return self._obs(), total, True, info
 
     # 达标奖励: 只在"死得够好"时给, 截断/通关不给 —— 那两种结束本来就不带失败惩罚。
     # 注意顺序: 必须用**本局结束前**的 history_best 做阈值, 否则一旦本局刷新纪录,

@@ -32,7 +32,10 @@ def parse_args():
     p.add_argument("--eps-start", type=float, default=1.0)
     p.add_argument("--eps-end", type=float, default=0.05)
     p.add_argument("--eps-decay", type=int, default=40_000)
-    p.add_argument("--huber", type=float, default=1.0)
+    p.add_argument("--r-scale", type=float, default=1.0,
+                   help="奖励整体缩放: 0.1 把 O(10) 拉到 O(1), 配合 --huber 1 才稳定 (不改变最优策略)")
+    p.add_argument("--huber", type=float, default=1.0,
+                   help="Huber 的 δ: 奖励量级 O(10) 时 δ=1 会让梯度长期停在线性区, 建议 10")
     p.add_argument("--n-step", type=int, default=1, help="n 步回报 (1 = 标准 Double DQN)")
     # --train-every 是拿样本效率换环境吞吐: 每 N 个环境步才做 1 次梯度更新。
     # 同样墙钟时间里能多采 N 倍的新经验 (numpy 环境比前向/反向便宜), 代价是每条经验被用到的次数少 N 倍。
@@ -114,6 +117,7 @@ def make_env(args, seed):
         bonus_best_gain=args.r_best_gain,
         shape_space=args.r_space,
         proximity_food=getattr(args, "r_proximity", 0.0),
+        reward_scale=getattr(args, "r_scale", 1.0),
         score_ref=getattr(args, "score_ref", 50.0),
         score_reward_gain=getattr(args, "score_gain", 1.0),
         score_penalty_shrink=getattr(args, "score_shrink", 0.7),

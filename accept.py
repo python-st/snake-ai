@@ -333,6 +333,33 @@ def gif_check():
     assert im.n_frames >= 2
 
 
+@check("图形启动器: 拼出的命令行能被 train.py 接受 (参数全对得上)")
+def check_launcher():
+    import importlib.util
+    import subprocess
+    import sys
+
+    import os as _os
+    基准目录 = _os.path.dirname(_os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location("launcher_mod", _os.path.join(基准目录, "启动器.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = mod.启动器(root)
+        cmd = app._命令()
+    finally:
+        root.destroy()
+    # 命令的第一个元素是解释器, 第二个是 train.py: 换成绝对路径再喂 --help,
+    # 只要启动器拼错一个参数名, argparse 就会以退出码 2 结束。
+    cmd = [sys.executable, _os.path.join(基准目录, "train.py")] + cmd[2:] + ["--help"]
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert p.returncode == 0, f"启动器拼出的参数 train.py 不接受: {p.stderr[-400:]}"
+    print(f"      启动器命令: {' '.join(cmd[2:-1])[:160]}...")
+
 def main():
     global MODEL
     argv = sys.argv[1:]

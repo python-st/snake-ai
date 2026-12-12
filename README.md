@@ -27,6 +27,14 @@ EN | [中文](#中文)
 
 The DQN plateaus around 25–31 fruits because **95% of deaths are self-traps it cannot see** — the 14-dim observation encodes only 2 cells ahead. A non-learning BFS agent scores 72.3 on the same rewards, so the reward function is not the bottleneck. Full 8-part experiment log: [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
 
+### GUI launcher (all Chinese)
+
+```bash
+python 启动器.py
+```
+
+One window with every setting as a field (policy, steps, lr, ε decay, batch, channels, GRU width, rewards, output dir), plus 开始训练 / 停止 / 打开界面训练 / 看曲线（TensorBoard） / 打开输出目录. The launcher builds the exact command line and prints it as the first log line, so what the window does and what the CLI does can never diverge; the training log (all Chinese) streams live into the pane. `accept.py` feeds the launcher's command line back into `train.py --help` to prove every flag it emits exists.
+
 ### Quick start
 
 ```bash
@@ -196,6 +204,14 @@ Also: this project is two days of work by me and DSH (DeepSeek, 蓝色大肥鱼)
 | BFS 启发式（不学习，参照系） | — | **72.3** |
 
 卡在 25~31 个果子的原因是**95% 的死法是被自己围死，而 14 维观测只看得到眼前 2 格**。同一套奖励下不学习的 BFS 能拿 72.3，所以瓶颈不在奖励，在观测。完整 8 组实验记录：[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
+
+### 图形启动器（全中文）
+
+```bash
+python 启动器.py
+```
+
+一个窗口把所有参数都做成输入框（策略、步数、学习率、探索退火、批大小、卷积通道、GRU 维度、各项奖励、输出目录），按钮有 开始训练 / 停止 / 打开界面训练 / 看曲线（TensorBoard） / 打开输出目录。启动器会把拼出的**完整命令行打在日志第一行**，所以"窗口里做的"和"命令行做的"永远不会是两套东西；训练日志（全中文）实时流进右侧面板。`accept.py` 会把启动器拼出的命令行再喂给 `train.py --help`，确保它输出的每个参数都真实存在。
 
 ### 快速开始
 

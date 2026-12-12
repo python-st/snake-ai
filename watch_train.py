@@ -173,15 +173,15 @@ class LiveTrainer:
                                    backend=getattr(a, "backend", "numpy"),
                                    device=getattr(a, "device", "auto"))
                 env = make_env(self.weights, **env_kw)
-                print(f"[load] {self.weights}: policy={agent.policy} 步数={agent.env_steps} 更新={agent.updates}")
+                print(f"[加载] {self.weights}：策略={agent.policy} 已训步数={agent.env_steps} 更新次数={agent.updates}")
                 return env, agent, True
             except Exception as exc:
-                print(f"[warn] 读取旧权重失败, 改为从头训练: {exc}")
+                print(f"[提示] 读取旧权重失败，改为从头训练：{exc}")
         # 新建时的网络形状由 --policy 决定: cnn = (4,16,16) 网格, mlp = (14,) 向量;
         # 下面的 env 观测模式必须跟着一起切, 否则 obs_shape 和网络输入维度对不上。
         # cnn_gru 只有 PyTorch 实现: 忘了加 --backend torch 时自动纠正, 而不是让人对着报错猜
         if a.policy == "cnn_gru" and getattr(a, "backend", "numpy") != "torch":
-            print("[info] cnn_gru 需要 PyTorch, 已自动切换 --backend torch --device cpu")
+            print("[提示] cnn_gru 需要 PyTorch，已自动切换为 torch 后端（CPU）")
             a.backend, a.device = "torch", "cpu"
         agent = DQNAgent(obs_shape=(4, 16, 16) if a.policy in ("cnn", "cnn3", "cnn_gru") else (14,),
                          policy=a.policy, cnn_c1=getattr(a, "c1", 16),
@@ -225,7 +225,7 @@ class LiveTrainer:
         # 恢复它才能让"达标奖励"接着旧门槛算, 而不是从 0 重新爬
         if "history_best" in st:
             self.env.set_history_best(int(st["history_best"]))
-        print(f"[resume] 回合 {self.episodes}, 最高 {self.best}, epsilon {self.agent.epsilon():.3f}")
+        print(f"[续训] 已进行 {self.episodes} 回合，历史最高 {self.best}，探索率 {self.agent.epsilon():.3f}")
 
     def _build_ui(self):
         r = self.root
@@ -371,7 +371,7 @@ class LiveTrainer:
         # ensure_ascii=False 让 state.json 人类可读 (排查 epsilon/回合数时可直接手看)
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False)
-        print(f"[save] {self.weights} + state.json (步数 {self.total_steps}, 回合 {self.episodes})")
+        print(f"[保存] {self.weights} 与 state.json（步数 {self.total_steps}，回合 {self.episodes}）")
 
     def restart(self):
         if os.path.exists(self.weights):
@@ -678,7 +678,7 @@ def main():
             args.threads = min(8, os.cpu_count() or 4)
         # 实测: te=4 时把网络从 16/64/32+fc256 缩到 8/32/16+fc128 只快 2% (83 vs 85 步/秒),
         # 瓶颈已经不在算子而在每步的固定开销 —— 所以不再偷偷缩小网络, 白丢容量。
-        print(f"[fast] train-every={args.train_every}, threads={getattr(args, 'threads', 0)}")
+        print(f"[提速] 每 {args.train_every} 步更新一次，torch 线程 {getattr(args, 'threads', 0)}")
     root = tk.Tk()
     app = LiveTrainer(root, args)
     if args.selftest:
@@ -690,8 +690,8 @@ def main():
         app.draw_chart()
         app.draw_deaths()
         root.update()
-        print(f"[selftest] ok steps={app.total_steps} episodes={app.episodes} "
-              f"policy={app.agent.policy} backend={app.agent.backend}", flush=True)
+        print(f"[自检] 通过：步数={app.total_steps} 回合={app.episodes} "
+              f"策略={app.agent.policy} 后端={app.agent.backend}", flush=True)
         app.on_close()
         return
     root.mainloop()

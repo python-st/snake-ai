@@ -236,9 +236,9 @@ def main():
             from torch.utils.tensorboard import SummaryWriter
 
             writer = SummaryWriter(os.path.join(args.out, "tb"))
-            print(f"[tb] 日志写入 {os.path.join(args.out, 'tb')} (tensorboard --logdir 该目录)")
+            print(f"[曲线] TensorBoard 日志写入 {os.path.join(args.out, 'tb')}（用 tensorboard --logdir 该目录）")
         except Exception as exc:
-            print(f"[warn] TensorBoard 不可用, 跳过: {exc}")
+            print(f"[提示] TensorBoard 不可用，跳过曲线记录：{exc}")
 
     # --fast: 只在用户没显式指定时才覆盖, 免得把刻意的实验配置冲掉
     parser_defaults = getattr(args, "_defaults", {})
@@ -249,7 +249,7 @@ def main():
             args.threads = min(8, os.cpu_count() or 4)
         # 实测: te=4 时把网络从 16/64/32+fc256 缩到 8/32/16+fc128 只快 2% (83 vs 85 步/秒),
         # 瓶颈已经不在算子而在每步的固定开销 —— 所以不再偷偷缩小网络, 白丢容量。
-        print(f"[fast] train-every={args.train_every}, threads={getattr(args, 'threads', 0)}")
+        print(f"[提速] 每 {args.train_every} 步更新一次，torch 线程 {getattr(args, 'threads', 0)}")
 
 
     env = make_env(args, args.seed)
@@ -316,12 +316,13 @@ def main():
             # "0 -> 150000" 这一整段步数当成一个区间的步数, 打出 1580 it/s 这种不可能的数
             last_total = float(start_step)
             t0 = time.time()
-            print(f"[resume] {ck}: 从第 {start_step} 步接着练, ε={agent.epsilon(start_step):.3f}")
+            print(f"[续训] {ck}：从第 {start_step} 步接着练，探索率 {agent.epsilon(start_step):.3f}")
         else:
-            print(f"[resume] 没找到 {ck}, 当作从零开始")
+            print(f"[续训] 没找到 {ck}，当作从零开始")
 
     # 起始横幅把"策略/观测形状/学习率/预算/输出目录"打出来, 隔很久翻日志也能一眼认出这份曲线是什么配方
-    print(f"[start] policy={args.policy} obs={env.obs_shape} lr={args.lr} budget={args.steps} 步 -> {args.out}")
+    print(f"[启动] 策略={args.policy} 观测={env.obs_shape} 学习率={args.lr} "
+          f"预算={args.steps} 步  输出={args.out}")
     # step 是 1-based 的环境步数: 后面所有 step % N 的周期判断都依赖它,
     # 也让 agent.epsilon(step) 的语义直观 (第几步就走多少退火)。
     for step in range(start_step + 1, start_step + args.steps + 1):
@@ -388,8 +389,9 @@ def main():
                 writer.add_scalar("train/epsilon", eps, step)
                 writer.add_scalar("train/sps", sps, step)
             print(
-                f"step {step:>7} eps {eps:.3f} score100 {row['train_score']} "
-                f"loss {row['loss']} gnorm {row['grad_norm']} q {row['mean_q']} {sps:6.0f} it/s",
+                f"第 {step:>7} 步  探索率 {eps:.3f}  百局均分 {row['train_score']}  "
+                f"损失 {row['loss']}  梯度范数 {row['grad_norm']}  Q均值 {row['mean_q']}  "
+                f"{sps:6.0f} 步/秒",
                 flush=True,
             )
 
@@ -417,10 +419,10 @@ def main():
             if res["score"] > best_eval:
                 best_eval = res["score"]
                 agent.save(os.path.join(args.out, "best.npz"))
-                tag = " *best*"
+                tag = "  *最佳*"
             print(
-                f"  [eval] step {step} greedy score {res['score']:.2f} (max {res['max_score']:.0f}) "
-                f"len {res['length']:.1f} deaths wall/self/poison/trunc "
+                f"  [评估] 第 {step} 步  贪婪得分 {res['score']:.2f}（单局最高 {res['max_score']:.0f}）"
+                f"平均长度 {res['length']:.1f}  死因 撞墙/撞自己/吃毒果/超时 "
                 f"{res['wall']:.2f}/{res['self']:.2f}/{res['poison']:.2f}/{res['trunc']:.2f}{tag}",
                 flush=True,
             )
@@ -437,7 +439,7 @@ def main():
         writer.flush()
         writer.close()
     ok = plot_curves(csv_path, png)
-    print(f"[done] best greedy eval score = {best_eval:.2f}; curve -> {png if ok else '(no data)'}")
+    print(f"[完成] 最佳贪婪评估得分 = {best_eval:.2f}；曲线 -> {png if ok else '(无数据)'}")
 
 
 if __name__ == "__main__":

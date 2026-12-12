@@ -183,6 +183,7 @@ def resume_check():
             r_death_self=-5.0, r_best_ratio=0.85, r_best_gain=0.15,
             c1=16, c2=64, c3=32, fc=256, backend="numpy", device="auto",
             speed=1, fps=20, out=out, fresh=False, no_train=False,
+            train_every=1, threads=0, fast=False,
         )
         return a
 
@@ -276,6 +277,7 @@ def watch_train_check():
         r_death=-3.0, r_approach=0.5, r_poison_approach=-0.1, r_record=8.0, r_poison=-0.5,
         r_death_self=-5.0, r_best_ratio=0.85, r_best_gain=0.15,
         speed=1, fps=20, out="runs/accept_gui", fresh=True, no_train=False,
+        train_every=1, threads=0, fast=False,
     )
     root = tk.Tk()
     root.withdraw()

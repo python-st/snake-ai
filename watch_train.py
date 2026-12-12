@@ -411,7 +411,9 @@ class LiveTrainer:
             #   episode_end 只让 n-step 队列立刻收尾 (否则跨局的半步会挂到下一局)。
             self.agent.observe(self.obs, a, r, nobs, float(done and not info["truncated"]), episode_end=done)
             # train_every: 每 N 步才更新一次, 这是吞吐的第一大杠杆 (batch 64 的一次更新 ≈ 95ms)
-            out = self.agent.train_step() if self.total_steps % max(1, self.args.train_every) == 0 else None
+            # getattr 兜底: accept.py 等外部调用会手工构造 Namespace, 不一定带新参数
+            te = max(1, int(getattr(self.args, "train_every", 1)))
+            out = self.agent.train_step() if self.total_steps % te == 0 else None
             if out:
                 self.loss_hist.append(out["loss"])
                 self.last_q = out["mean_q"]
@@ -661,7 +663,7 @@ def main():
     # --fast: 只在用户没显式指定时才覆盖
     d = getattr(args, "_defaults", {})
     if getattr(args, "fast", False):
-        if args.train_every == d.get("train_every", 1):
+        if getattr(args, "train_every", 1) == d.get("train_every", 1):
             args.train_every = 4
         if getattr(args, "threads", 0) == 0:
             args.threads = min(8, os.cpu_count() or 4)

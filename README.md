@@ -33,7 +33,7 @@ The DQN plateaus around 25–31 fruits because **95% of deaths are self-traps it
 python 启动器.py
 ```
 
-One window with every setting as a field (policy, steps, lr, ε decay, batch, channels, GRU width, rewards, output dir), plus 开始训练 / 停止 / 打开界面训练 / 看曲线（TensorBoard） / 打开输出目录. The launcher builds the exact command line and prints it as the first log line, so what the window does and what the CLI does can never diverge; the training log (all Chinese) streams live into the pane. `accept.py` feeds the launcher's command line back into `train.py --help` to prove every flag it emits exists.
+One window with every setting as a field (policy, steps, lr, ε decay, batch, channels, GRU width, rewards, reward scale, output dirs) and two training buttons: **开始训练（界面）** starts the Tk visualiser, **后台训练** runs headless at full speed with the log streaming into the pane. You can switch between them at any time — the launcher stops the current run and syncs the checkpoint (live.npz ↔ last.npz) so the other mode continues from the same weights. The launcher builds the exact command line and prints it as the first log line, so what the window does and what the CLI does can never diverge; the training log (all Chinese) streams live into the pane. `accept.py` feeds the launcher's command line back into `train.py --help` to prove every flag it emits exists.
 
 ### Quick start
 
@@ -211,7 +211,7 @@ Also: this project is two days of work by me and DSH (DeepSeek, 蓝色大肥鱼)
 python 启动器.py
 ```
 
-一个窗口把所有参数都做成输入框（策略、步数、学习率、探索退火、批大小、卷积通道、GRU 维度、各项奖励、输出目录），按钮有 开始训练 / 停止 / 打开界面训练 / 看曲线（TensorBoard） / 打开输出目录。启动器会把拼出的**完整命令行打在日志第一行**，所以"窗口里做的"和"命令行做的"永远不会是两套东西；训练日志（全中文）实时流进右侧面板。`accept.py` 会把启动器拼出的命令行再喂给 `train.py --help`，确保它输出的每个参数都真实存在。
+一个窗口把所有参数都做成输入框（策略、步数、学习率、探索退火、批大小、卷积通道、GRU 维度、各项奖励、奖励缩放、输出目录），两个训练按钮：**开始训练（界面）** 打开 Tk 可视化窗口；**后台训练** 无界面全速跑，日志实时流进右侧面板。两者**随时可切换**：启动器会先停掉当前训练并同步存档（live.npz 与 last.npz 互转），另一种方式于是接着同一份权重继续。启动器会把拼出的**完整命令行打在日志第一行**，所以"窗口里做的"和"命令行做的"永远不会是两套东西；训练日志（全中文）实时流进右侧面板。`accept.py` 会把启动器拼出的命令行再喂给 `train.py --help`，确保它输出的每个参数都真实存在。
 
 ### 快速开始
 

@@ -351,14 +351,18 @@ def check_launcher():
     try:
         app = mod.启动器(root)
         cmd = app._命令()
+        GUI_CMD = app._界面命令()
     finally:
         root.destroy()
-    # 命令的第一个元素是解释器, 第二个是 train.py: 换成绝对路径再喂 --help,
+    # 两条命令都要校验: 后台训练(train.py) 与 界面训练(watch_train.py)。
+    # 命令第一个元素是解释器, 第二个是脚本: 换成绝对路径再喂 --help,
     # 只要启动器拼错一个参数名, argparse 就会以退出码 2 结束。
-    cmd = [sys.executable, _os.path.join(基准目录, "train.py")] + cmd[2:] + ["--help"]
-    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    assert p.returncode == 0, f"启动器拼出的参数 train.py 不接受: {p.stderr[-400:]}"
-    print(f"      启动器命令: {' '.join(cmd[2:-1])[:160]}...")
+    待查 = [("后台训练", "train.py", cmd), ("界面训练", "watch_train.py", GUI_CMD)]
+    for 名称, 脚本, c in 待查:
+        全 = [sys.executable, _os.path.join(基准目录, 脚本)] + c[2:] + ["--help"]
+        p = subprocess.run(全, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        assert p.returncode == 0, f"{名称}命令的参数 {脚本} 不接受: {p.stderr[-300:]}"
+    print(f"      后台/界面两条命令共 {len(cmd)} 个 token, 参数全部被接受")
 
 def main():
     global MODEL

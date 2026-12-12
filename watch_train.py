@@ -46,7 +46,7 @@ def to_argparse():
                    help="torch 后端可用 GPU (--device cuda)")
     p.add_argument("--device", default="auto", help="torch 后端: auto/cpu/cuda/dml")
     p.add_argument("--c1", type=int, default=16, help="CNN 第一层卷积通道数")
-    p.add_argument("--c2", type=int, default=32, help="CNN 第二层卷积通道数")
+    p.add_argument("--c2", type=int, default=64, help="CNN 第二层卷积通道数 (与 train.py 对齐)")
     p.add_argument("--c3", type=int, default=32, help="CNN 第三层卷积通道数 (cnn3/cnn_gru)")
     p.add_argument("--threads", type=int, default=0, help="torch CPU 线程数, 0 = 自动")
     p.add_argument("--fast", action="store_true",

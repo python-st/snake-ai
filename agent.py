@@ -120,6 +120,7 @@ class DQNAgent:
         # 但也更容易被局末截断的边界搞脏 (详见 observe 与 _flush_front 的说明)。
         n_step: int = 1,
         cnn_gru_hidden: int = 256,
+        threads: int = 0,
         seed: int = 0,
         dtype=np.float32,
     ):
@@ -127,6 +128,14 @@ class DQNAgent:
         self.n_actions = int(n_actions)
         self.policy = policy
         self.cnn_gru_hidden = int(cnn_gru_hidden)
+        # torch-CPU 的线程数: 实测 4 线程 63ms / 8 线程 56ms (batch 64)。
+        # 默认 0 = 不动 torch 的默认值; 传 >0 就设成该值, 别超过物理核数, 否则只会多出调度开销。
+        if threads > 0:
+            try:
+                import torch as _t
+                _t.set_num_threads(int(threads))
+            except Exception:
+                pass
         rng = np.random.default_rng(seed)
         # 两条分支只在"观测怎么进网络"上不同: cnn 直接吃 (4, 16, 16) 的通道优先网格;
         # mlp 先把观测展平成一维, 所以 sizes 首项是 prod(obs_shape) 而不是 obs_shape 本身。

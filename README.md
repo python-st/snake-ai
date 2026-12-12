@@ -75,6 +75,22 @@ Known trade-off: this is R2D2's *stored-state* approach — replayed samples car
 
 Measured end-to-end on CPU: **12 steps/s** (GRU 256, batch 64), versus 15.9 steps/s for the stateless `cnn3`. A 150k-step run therefore takes ~3.5 hours; the command is in `Quick start` / `快速开始`. `cnn_gru` checkpoints only open with PyTorch installed (the packaged `.exe` excludes torch, so it cannot load them).
 
+#### Training speed (CPU, measured)
+
+`cnn_gru` with batch 64 costs ~40 ms per gradient update, so the single biggest lever is **how often you update**, not the network size:
+
+| Setting | steps/s | note |
+| --- | --- | --- |
+| `--train-every 1` (default) | **23** | one full update per env step |
+| `--train-every 4` | **85** | 3.7x — the update cost is amortised over 4 steps |
+| `--fast` | **87** | same as above + 8 torch threads |
+| shrink net to 8/32/16+fc128 | no gain | at te=4 the bottleneck is per-step overhead, not the ops |
+| `bf16 autocast` | **14x slower** | this CPU has no AVX512-BF16; do not use |
+
+The GUI used to be capped at `--fps` steps per second by a fixed "1 step per frame" rule; it now spends up to 80% of each frame doing steps and still redraws once per frame, which took a live GUI session from ~6 to ~28 steps/s.
+
+Trade-off: larger `--train-every` means fewer updates per unit of experience. 4 is the common DQN choice (Atari DQN updates once per 4 frames); 1 is "one update per action".
+
 ### Observations
 
 | mode | shape | notes |
@@ -228,6 +244,22 @@ GRU 让策略变成**有状态**的：Q(s_t) 依赖这一局的整段历史，�
 已知取舍：这是 R2D2 的 *stored-state* 做法 —— 重放的样本带着"采集当时"的隐藏状态，策略漂移后它会偏旧。burn-in 能缓解，这里没做，因为每批要多跑一次序列前向，而这台机器只有 CPU。
 
 CPU 实测端到端 **12 步/秒**（GRU 256、batch 64），无状态的 `cnn3` 是 15.9 步/秒。所以 15 万步约 3.5 小时，命令放在「快速开始」里。`cnn_gru` 的权重必须在装了 PyTorch 的环境里打开（打包的 `.exe` 排除了 torch，打不开这类存档）。
+
+#### 训练速度（CPU 实测）
+
+`cnn_gru` 在 batch 64 下一次梯度更新要 ~40 ms，所以**最大的杠杆是"多久更新一次"，不是网络多大**：
+
+| 配置 | 步/秒 | 说明 |
+| --- | --- | --- |
+| `--train-every 1`（默认） | **23** | 每个环境步都做一次完整更新 |
+| `--train-every 4` | **85** | 3.7 倍 —— 一次更新的成本摊到 4 步上 |
+| `--fast` | **87** | 上面那条 + 8 个 torch 线程 |
+| 把网络缩到 8/32/16+fc128 | 无收益 | te=4 时瓶颈是每步固定开销，不是算子 |
+| `bf16 自动混合精度` | **慢 14 倍** | 这台 CPU 没有 AVX512-BF16，别开 |
+
+GUI 原来的吞吐被"每帧 1 步"死锁在 `--fps` 上限；现在每帧用掉最多 80% 的时间预算尽量多走，但仍然只重绘一次 —— 实测界面从约 6 步/秒提升到约 28 步/秒。
+
+代价：`--train-every` 越大，单位经验得到的更新次数越少。4 是 DQN 的常见选择（Atari DQN 每 4 帧更新一次）；1 等于"每个动作都学一次"。
 
 ### 观测
 

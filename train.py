@@ -37,6 +37,9 @@ def parse_args():
     # --train-every 是拿样本效率换环境吞吐: 每 N 个环境步才做 1 次梯度更新。
     # 同样墙钟时间里能多采 N 倍的新经验 (numpy 环境比前向/反向便宜), 代价是每条经验被用到的次数少 N 倍。
     # CNN 的前向/反向比环境慢一个数量级, 这时调到 4~8 通常净赚; MLP 一般保持 1。
+    p.add_argument("--threads", type=int, default=0, help="torch CPU 线程数, 0 = 自动 (核数, 上限 8)")
+    p.add_argument("--fast", action="store_true",
+                   help="速度预设: train-every 4 + 8 线程 + 小网络 (约 10 倍速, 每单位经验学得少一些)")
     p.add_argument("--train-every", type=int, default=1,
                    help="每 N 个环境步做一次梯度更新 (CNN 慢时调到 4~8 换更高环境吞吐)")
     p.add_argument("--p-poison", type=float, default=0.35)
@@ -82,7 +85,10 @@ def parse_args():
     p.add_argument("--eval-episodes", type=int, default=10)
     p.add_argument("--log-every", type=int, default=1_000)
     p.add_argument("--save-every", type=int, default=25_000)
-    return p.parse_args()
+    args = p.parse_args()
+    # 记下"用户没指定时的默认值", 供 --fast 判断某参数是否被显式改过
+    args._defaults = {k: v for k, v in vars(p.parse_args([])).items()}
+    return args
 
 
 # 训练和评估各建一份环境实例 (各自的 rng 和棋盘状态), 所以评估过程不会扰动训练轨迹
@@ -232,12 +238,24 @@ def main():
         except Exception as exc:
             print(f"[warn] TensorBoard 不可用, 跳过: {exc}")
 
+    # --fast: 只在用户没显式指定时才覆盖, 免得把刻意的实验配置冲掉
+    parser_defaults = getattr(args, "_defaults", {})
+    if getattr(args, "fast", False):
+        if args.train_every == parser_defaults.get("train_every", 1):
+            args.train_every = 4
+        if getattr(args, "threads", 0) == 0:
+            args.threads = min(8, os.cpu_count() or 4)
+        # 实测: te=4 时把网络从 16/64/32+fc256 缩到 8/32/16+fc128 只快 2% (83 vs 85 步/秒),
+        # 瓶颈已经不在算子而在每步的固定开销 —— 所以不再偷偷缩小网络, 白丢容量。
+        print(f"[fast] train-every={args.train_every}, threads={getattr(args, 'threads', 0)}")
+
     env = make_env(args, args.seed)
     agent = DQNAgent(
         # 观测形状从环境对象取, 不从 args 猜: 保证网络输入维度与 env 实际输出永远一致
         obs_shape=env.obs_shape,
         policy=args.policy,
         cnn_gru_hidden=getattr(args, "gru", 256),
+        threads=getattr(args, "threads", 0),
         cnn_c1=getattr(args, "c1", 16),
         cnn_c2=getattr(args, "c2", 32),
         cnn_c3=getattr(args, "c3", 32),

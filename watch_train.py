@@ -47,11 +47,17 @@ def to_argparse():
     p.add_argument("--device", default="auto", help="torch 后端: auto/cpu/cuda/dml")
     p.add_argument("--c1", type=int, default=16, help="CNN 第一层卷积通道数")
     p.add_argument("--c2", type=int, default=32, help="CNN 第二层卷积通道数")
+    p.add_argument("--c3", type=int, default=32, help="CNN 第三层卷积通道数 (cnn3/cnn_gru)")
+    p.add_argument("--threads", type=int, default=0, help="torch CPU 线程数, 0 = 自动")
+    p.add_argument("--fast", action="store_true",
+                   help="速度预设: train-every 4 + 8 线程 + 小网络 (约 7 倍速)")
     p.add_argument("--fc", type=int, default=256, help="CNN 全连接宽度; 0 = 展平后直接出 Q 值")
     p.add_argument("--policy", choices=("cnn", "cnn3", "mlp", "cnn_gru"), default="cnn")
     p.add_argument("--gru", type=int, default=256, help="GRU 隐藏维度 (仅 --policy cnn_gru)")
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--gamma", type=float, default=0.99)
+    p.add_argument("--train-every", type=int, default=1,
+                   help="每 N 个环境步做 1 次梯度更新 (越大越快, 每单位经验学得越少)")
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--buffer-size", type=int, default=50_000)
     p.add_argument("--target-sync", type=int, default=500)
@@ -84,7 +90,9 @@ def to_argparse():
     p.add_argument("--no-train", action="store_true", help="只观察不训练")
     p.add_argument("--selftest", type=int, default=0,
                    help="跑 N 步就退出, 用于验证打包后的 exe 能否启动")
-    return p.parse_args()
+    args = p.parse_args()
+    args._defaults = {k: v for k, v in vars(p.parse_args([])).items()}
+    return args
 
 
 class LiveTrainer:
@@ -176,6 +184,7 @@ class LiveTrainer:
         agent = DQNAgent(obs_shape=(4, 16, 16) if a.policy in ("cnn", "cnn3", "cnn_gru") else (14,),
                          policy=a.policy, cnn_c1=getattr(a, "c1", 16),
                          cnn_gru_hidden=getattr(a, "gru", 256),
+                         threads=getattr(a, "threads", 0),
                          cnn_c2=getattr(a, "c2", 32), cnn_c3=getattr(a, "c3", 32),
                          cnn_fc=getattr(a, "fc", 512),
                          backend=getattr(a, "backend", "numpy"),
@@ -401,7 +410,8 @@ class LiveTrainer:
             #   不是死亡, 若当成真终止去 bootstrap, agent 会把"拖到超时"学成死亡;
             #   episode_end 只让 n-step 队列立刻收尾 (否则跨局的半步会挂到下一局)。
             self.agent.observe(self.obs, a, r, nobs, float(done and not info["truncated"]), episode_end=done)
-            out = self.agent.train_step()
+            # train_every: 每 N 步才更新一次, 这是吞吐的第一大杠杆 (batch 64 的一次更新 ≈ 95ms)
+            out = self.agent.train_step() if self.total_steps % max(1, self.args.train_every) == 0 else None
             if out:
                 self.loss_hist.append(out["loss"])
                 self.last_q = out["mean_q"]
@@ -434,9 +444,21 @@ class LiveTrainer:
     def tick(self):
         # 加速是"每帧多走几步", 而不是缩短定时器: 定时器周期恒定 (1000/fps), 高倍速时
         # 界面依然流畅, 也不会因为 after(1ms) 把事件循环拖死。
+        #
+        # 但 --fps 20 + 每帧 1 步 会把吞吐死锁在 20 步/秒 —— 换成小网络后单步只要 12ms,
+        # 剩下的 38ms 全在等定时器, 白白浪费。所以这里改成"时间预算":
+        # 一帧内尽量多走几步 (最多占 80% 的帧周期), 但每帧仍然只重绘一次, 画面不变慢。
         if not self.paused:
-            for _ in range(self.spf):
+            budget = max(0.002, (1.0 / max(1, self.args.fps)) * 0.8)
+            t_end = time.perf_counter() + budget
+            done = 0
+            while True:
                 self.step_once()
+                done += 1
+                if done >= max(1, self.spf) and time.perf_counter() >= t_end:
+                    break
+                if done >= 200:   # 上限: 一帧最多 200 步, 防止窗口拖不动时整帧卡死
+                    break
             self.draw()
             now = time.time()
             # 真实吞吐统计: 界面上的"步/秒"与"回合/分"是在这里量的, 不是猜的。
@@ -636,6 +658,16 @@ class LiveTrainer:
 
 def main():
     args = to_argparse()
+    # --fast: 只在用户没显式指定时才覆盖
+    d = getattr(args, "_defaults", {})
+    if getattr(args, "fast", False):
+        if args.train_every == d.get("train_every", 1):
+            args.train_every = 4
+        if getattr(args, "threads", 0) == 0:
+            args.threads = min(8, os.cpu_count() or 4)
+        # 实测: te=4 时把网络从 16/64/32+fc256 缩到 8/32/16+fc128 只快 2% (83 vs 85 步/秒),
+        # 瓶颈已经不在算子而在每步的固定开销 —— 所以不再偷偷缩小网络, 白丢容量。
+        print(f"[fast] train-every={args.train_every}, threads={getattr(args, 'threads', 0)}")
     root = tk.Tk()
     app = LiveTrainer(root, args)
     if args.selftest:

@@ -280,7 +280,8 @@ class TorchCNNRGU:
         return torch.as_tensor(arr).to(self.device)
 
     def forward_h(self, x, h):
-        with torch.no_grad():
+        # inference_mode 比 no_grad 更彻底 (连 version counter 都不记), 纯推理路径用它
+        with torch.inference_mode():
             q, hn = self.model(self._prep(x), self._prep_h(h))
         return q.detach().cpu().numpy(), hn.detach().cpu().numpy()
 

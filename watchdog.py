@@ -42,6 +42,9 @@ def main() -> None:
     # 下面两个只给调试用: 正式长跑用默认值 (runs/big_X, 1500 万步)
     ap.add_argument("--out", default=None, help="输出目录(默认 runs/big_<run>)")
     ap.add_argument("--steps", type=int, default=15_000_000, help="本次总环境步数")
+    # 巡检要中途调学习率时不用改脚本: 重新拉起时传 --lr 5e-5 即可 (会从 last.npz 续, 不丢数据)
+    ap.add_argument("--lr", type=float, default=1e-4, help="本轮起始学习率")
+    ap.add_argument("--lr-final", type=float, default=1e-5, help="退火终点")
     args = ap.parse_args()
 
     root = os.path.dirname(os.path.abspath(__file__))
@@ -60,13 +63,15 @@ def main() -> None:
         "--train-every", "4", "--threads", "4",
         "--eps-decay", "60000", "--r-proximity", "0.02", "--r-scale", "1.0",
         "--steps", str(args.steps),
-        "--eval-every", "100000", "--eval-episodes", "20",
+        # 评估局数从 20 提到 40: 20 局均值的噪声大到会把"变好"误判成"变差"
+        # (实测 400k 训练期 20 局 19.75, 同一权重 40 局 28.0), best.npz 的判据必须可靠。
+        "--eval-every", "100000", "--eval-episodes", "40",
         "--log-every", "25000", "--save-every", "100000", "--seed", "1",
         "--out", out, "--resume",
     ]
     if args.run == "A":
         # A 从 kickstart 预训练权重起步 (runs/big_A 里已有 last.npz/best.npz)
-        cmd += ["--lr", "1e-4", "--lr-final", "1e-5", "--lr-schedule", "cosine"]
+        cmd += ["--lr", repr(args.lr), "--lr-final", repr(args.lr_final), "--lr-schedule", "cosine"]
     else:
         # B 从零开始; --resume 找不到 last.npz 时会自动当作从零
         cmd += ["--lr", "3e-4", "--lr-final", "1e-5", "--lr-schedule", "cosine"]

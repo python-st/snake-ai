@@ -95,6 +95,8 @@ Measured end-to-end on CPU: **12 steps/s** (GRU 256, batch 64), versus 15.9 step
 | shrink net to 8/32/16+fc128 | no gain | at te=4 the bottleneck is per-step overhead, not the ops |
 | `bf16 autocast` | **14x slower** | this CPU has no AVX512-BF16; do not use |
 
+Measured with a prefilled replay buffer, full loop (act + env.step + observe + train every N steps), batch 64, cnn_gru: `te=4 th=4` → 25.5 steps/s (98 min for 150k); `te=8 th=2` → 44.2 steps/s (57 min); `te=4 th=8` → 21.7 steps/s. **More torch threads is worse at batch 64** (th=1 18.1, th=2 22.9, th=4 25.5, th=8 21.7) — small batches cannot feed 8 threads.
+
 Methodology warning: short runs (600–1500 steps) overstate throughput 5–6x because a large share of those intervals predates the replay buffer filling, so no gradient step happens. The numbers above are steady-state, measured over intervals that are entirely inside training. Torch only keeps ~3 threads busy at batch 64, so raising `--threads` buys little; the GUI redraws once per frame regardless, at ~20–28 steps/s.
 
 Trade-off: larger `--train-every` means fewer updates per unit of experience. 4 is the common DQN choice (Atari DQN updates once per 4 frames); 1 is "one update per action".
@@ -272,6 +274,8 @@ CPU 实测端到端 **12 步/秒**（GRU 256、batch 64），无状态的 `cnn3`
 | `--fast` | **~14** | 上面那条 + 8 个 torch 线程 |
 | 把网络缩到 8/32/16+fc128 | 无收益 | te=4 时瓶颈是每步固定开销，不是算子 |
 | `bf16 自动混合精度` | **慢 14 倍** | 这台 CPU 没有 AVX512-BF16，别开 |
+
+用「预填满回放池 + 完整循环（act + env.step + observe + 每 N 步训练）」实测，batch 64、cnn_gru：`te=4 th=4` → 25.5 步/秒（15 万步 98 分钟）；`te=8 th=2` → 44.2 步/秒（57 分钟）；`te=4 th=8` → 21.7 步/秒。**batch 64 下线程越多越慢**（th=1 18.1、th=2 22.9、th=4 25.5、th=8 21.7），小批量喂不饱 8 个线程。
 
 测法警告：600~1500 步的短跑会把吞吐虚高 5~6 倍，因为那段区间里回放池还没攒够 64 条，相当一部分步根本没做梯度更新。上表是稳态数据，区间完全落在训练中。batch 64 下 torch 只跑得满约 3 个线程，所以加 `--threads` 收益很小；界面每帧只重绘一次，实测约 20~28 步/秒。
 

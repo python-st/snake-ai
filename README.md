@@ -23,10 +23,11 @@ EN | [中文](#中文)
 | --- | --- | --- |
 | 14-dim observation, MLP | 28.30 | 25.1 |
 | **39-dim** (14 + 5×5 local view) | **33.05** | **31.3** |
-| CNN+GRU on the 4×16×16 grid (150k steps) | 3.15 | 3.5 (40 eps) |
+| CNN+GRU on the 4×16×16 grid, from scratch (150k steps) | 3.15 | 3.5 (40 eps) |
+| CNN+GRU **kick-started by a BFS teacher**, then 150k DQN steps | **21.35** | **20.7** (40 eps) |
 | BFS heuristic (no learning, reference) | — | **72.3** |
 
-The DQN plateaus around 25–31 fruits because **95% of deaths are self-traps it cannot see** — the 14-dim observation encodes only 2 cells ahead. A non-learning BFS agent scores 72.3 on the same rewards, so the reward function is not the bottleneck. Learning directly from the grid is much harder for this budget: the CNN+GRU reaches only ~3.5 fruits in 150k steps. Full experiment log (13 sections): [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
+The DQN plateaus around 25–31 fruits because **95% of deaths are self-traps it cannot see** — the 14-dim observation encodes only 2 cells ahead. A non-learning BFS agent scores 72.3 on the same rewards, so the reward function is not the bottleneck. Learning directly from the grid is much harder: from scratch the CNN+GRU reaches only ~3.5 fruits in 150k steps. Pretraining it for 100 seconds on BFS actions (DAgger) and then running the same 150k-step DQN fine-tune lifts it to **20.7** — so the network is not the bottleneck, sample efficiency is. Full experiment log (15 sections): [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
 
 ### GUI launcher (all Chinese)
 
@@ -204,10 +205,11 @@ Also: this project is two days of work by me and DSH (DeepSeek, 蓝色大肥鱼)
 | --- | --- | --- |
 | 14 维观测 + MLP | 28.30 | 25.1 |
 | **39 维**（14 + 5×5 局部视野） | **33.05** | **31.3** |
-| CNN+GRU，4×16×16 网格（15 万步） | 3.15 | 3.5（40 局） |
+| CNN+GRU，4×16×16 网格，从零学（15 万步） | 3.15 | 3.5（40 局） |
+| CNN+GRU，**先用 BFS 老师预训练**再微调 15 万步 | **21.35** | **20.7**（40 局） |
 | BFS 启发式（不学习，参照系） | — | **72.3** |
 
-卡在 25~31 个果子的原因是**95% 的死法是被自己围死，而 14 维观测只看得到眼前 2 格**。同一套奖励下不学习的 BFS 能拿 72.3，所以瓶颈不在奖励，在观测。直接从网格像素学要难得多：CNN+GRU 跑 15 万步只有 3.5 个果子。完整 13 组实验记录：[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
+卡在 25~31 个果子的原因是**95% 的死法是被自己围死，而 14 维观测只看得到眼前 2 格**。同一套奖励下不学习的 BFS 能拿 72.3，所以瓶颈不在奖励，在观测。直接从网格像素学要难得多：从零学时 CNN+GRU 跑 15 万步只有 3.5 个果子；但用 BFS 的动作预训练 100 秒（DAgger）再跑同样的 15 万步 DQN，能到 **20.7** —— 说明网络本身不是瓶颈，样本效率才是。完整 15 组实验记录：[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
 
 ### 图形启动器（全中文）
 

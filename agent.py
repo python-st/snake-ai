@@ -421,10 +421,10 @@ class DQNAgent:
             self.online.load_arrays(data)
             self.target.copy_from(self.online)
             self.reset_hidden()
-            if "env_steps" in data:
-                self.env_steps = int(data["env_steps"])
-            if "updates" in data:
-                self.updates = int(data["updates"])
+            # 递归网络以前在这里直接 return, 把 schedule (lr/gamma/n_step/eps_*) 一起漏掉了 ——
+            # 续训 cnn_gru 时 epsilon 全靠"第几步"重新算出来才碰巧没跳回 1.0, gamma/n_step 则被
+            # 命令行的默认值悄悄换掉。两条路径现在都走同一个恢复函数。
+            self._restore_progress(data, lr_override)
             return
         arrays = [(data[f"W{i}"], data[f"b{i}"]) for i in range(self.online.n_layers)]
         if hasattr(self.online, "load_np"):
@@ -440,6 +440,10 @@ class DQNAgent:
                 W[...] = Wd
                 b[...] = bd
         self.target.copy_from(self.online)
+        self._restore_progress(data, lr_override)
+
+    # 恢复"进度 + 调度": env_steps/updates 决定 ε 与 target 同步的相位, schedule 决定 lr/gamma/n_step/ε 曲线
+    def _restore_progress(self, data, lr_override: float | None = None) -> None:
         # 进度字段都是"有则恢复": 老存档没有这些键, 保持构造时的 0 即可
         if "env_steps" in data:
             self.env_steps = int(data["env_steps"])

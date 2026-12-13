@@ -343,6 +343,17 @@ def main():
         else:
             print(f"[续训] 没找到 {ck}，当作从零开始")
 
+    # 续训时把上一段的曲线接回来: log.csv 和 learn.png 记的是"这次 run 从头到尾"的曲线,
+    # 不接的话每次续训都会从空 CSV 重写, 之前的曲线就只剩 copy 出来的备份了。
+    # 只保留当前定义过的列, 旧 CSV 即使列有增减也不会让 DictWriter 抛错。
+    if getattr(args, "resume", False) and os.path.exists(csv_path):
+        with open(csv_path, newline="", encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                row = {k: r.get(k, "") for k in fields}
+                if row.get("step"):
+                    log_rows.append(row)
+        print(f"[续训] 已有 {len(log_rows)} 行曲线数据，接着画（learn.png 会包含完整历史）")
+
     # 配方落盘: 必须在 --fast 覆盖之后、续训恢复之后写, 否则记的是"改之前"的值。
     # 实测踩过: 一批 --fast 实验的 config.json 写着 train-every 1, 存档里 updates/env_steps 却是 1/4,
     # 拿这份 config 根本复现不出来 —— 而 config.json 的全部意义就是复现。
@@ -425,7 +436,7 @@ def main():
                 writer.add_scalar("train/epsilon", eps, step)
                 writer.add_scalar("train/sps", sps, step)
             print(
-                f"第 {step:>7} 步  探索率 {eps:>5.1%}  百局均分 {row['train_score']}  "
+                f"第 {step:>7} 步  探索率 {eps:.1%}  百局均分 {row['train_score']}  "
                 f"损失 {row['loss']}  梯度范数 {row['grad_norm']}  Q均值 {row['mean_q']}  "
                 f"{sps:6.0f} 步/秒",
                 flush=True,

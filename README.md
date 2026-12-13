@@ -15,7 +15,7 @@ EN | [中文](#中文)
 | **Algorithm** | Double DQN, replay 50k, batch 64, target sync every 500 grad steps, Huber loss, global-norm clip 10, ε 1.0→0.05, optional n-step |
 | **Backends** | hand-written NumPy backprop **or** PyTorch (CPU/CUDA/DirectML) — same weights, verified numerically identical (Q diff 4.4e-6) |
 | **UI** | live training window (resizable board), separate score-curve window, separate cause-of-death table, snapshot/resume |
-| **Verification** | 56 assertions (`sanity.py`) + 12 end-to-end gates (`accept.py`), including "weights are backend-interchangeable" and "resume keeps ε" |
+| **Verification** | 56 assertions (`sanity.py`) + 14 end-to-end gates (`accept.py`), including "weights are backend-interchangeable", "resume keeps ε" and "resume never overwrites a better `best.npz`" |
 
 ### Results (measured on 8-core CPU, no GPU)
 
@@ -23,9 +23,10 @@ EN | [中文](#中文)
 | --- | --- | --- |
 | 14-dim observation, MLP | 28.30 | 25.1 |
 | **39-dim** (14 + 5×5 local view) | **33.05** | **31.3** |
+| CNN+GRU on the 4×16×16 grid (150k steps) | 3.15 | 3.5 (40 eps) |
 | BFS heuristic (no learning, reference) | — | **72.3** |
 
-The DQN plateaus around 25–31 fruits because **95% of deaths are self-traps it cannot see** — the 14-dim observation encodes only 2 cells ahead. A non-learning BFS agent scores 72.3 on the same rewards, so the reward function is not the bottleneck. Full 8-part experiment log: [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
+The DQN plateaus around 25–31 fruits because **95% of deaths are self-traps it cannot see** — the 14-dim observation encodes only 2 cells ahead. A non-learning BFS agent scores 72.3 on the same rewards, so the reward function is not the bottleneck. Learning directly from the grid is much harder for this budget: the CNN+GRU reaches only ~3.5 fruits in 150k steps. Full experiment log (13 sections): [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
 
 ### GUI launcher (all Chinese)
 
@@ -195,7 +196,7 @@ Also: this project is two days of work by me and DSH (DeepSeek, 蓝色大肥鱼)
 | **算法** | Double DQN，回放池 5 万，batch 64，目标网络每 500 梯度步同步，Huber 损失，全局范数裁剪 10，ε 1.0→0.05，可选 n 步回报 |
 | **后端** | 手写 NumPy 反向传播 **或** PyTorch（CPU/CUDA/DirectML），同权重数值等价（Q 值差 4.4e-6） |
 | **界面** | 实时训练窗口（棋盘随窗口缩放）、独立得分曲线窗口、独立死因统计表、断点续训 |
-| **验证** | 56 条单元断言（`sanity.py`）+ 12 项端到端验收（`accept.py`），包含"后端权重互通"和"续训 ε 不回落" |
+| **验证** | 56 条单元断言（`sanity.py`）+ 14 项端到端验收（`accept.py`），包含"后端权重互通"、"续训 ε 不回落"和"续训不会覆盖更好的 `best.npz`" |
 
 ### 实测成绩（8 核 CPU，无 GPU）
 
@@ -203,9 +204,10 @@ Also: this project is two days of work by me and DSH (DeepSeek, 蓝色大肥鱼)
 | --- | --- | --- |
 | 14 维观测 + MLP | 28.30 | 25.1 |
 | **39 维**（14 + 5×5 局部视野） | **33.05** | **31.3** |
+| CNN+GRU，4×16×16 网格（15 万步） | 3.15 | 3.5（40 局） |
 | BFS 启发式（不学习，参照系） | — | **72.3** |
 
-卡在 25~31 个果子的原因是**95% 的死法是被自己围死，而 14 维观测只看得到眼前 2 格**。同一套奖励下不学习的 BFS 能拿 72.3，所以瓶颈不在奖励，在观测。完整 8 组实验记录：[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
+卡在 25~31 个果子的原因是**95% 的死法是被自己围死，而 14 维观测只看得到眼前 2 格**。同一套奖励下不学习的 BFS 能拿 72.3，所以瓶颈不在奖励，在观测。直接从网格像素学要难得多：CNN+GRU 跑 15 万步只有 3.5 个果子。完整 13 组实验记录：[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
 
 ### 图形启动器（全中文）
 
@@ -224,7 +226,7 @@ pip install numpy pillow            # 必需
 pip install torch tensorboard       # 可选：GPU/CPU 训练后端 + 曲线
 
 python sanity.py                    # 56 条正确性断言
-python accept.py                    # 12 项端到端验收
+python accept.py                    # 14 项端到端验收
 
 python train.py --policy cnn3 --steps 200000 --out runs/dqn   # 训练
 python watch_train.py --fresh                                  # 实时训练界面

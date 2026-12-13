@@ -89,13 +89,13 @@ Measured end-to-end on CPU: **12 steps/s** (GRU 256, batch 64), versus 15.9 step
 
 | Setting | steps/s | note |
 | --- | --- | --- |
-| `--train-every 1` (default) | **23** | one full update per env step |
-| `--train-every 4` | **85** | 3.7x — the update cost is amortised over 4 steps |
-| `--fast` | **87** | same as above + 8 torch threads |
+| `--train-every 1` (default) | **~4** | one full update per env step |
+| `--train-every 4` | **~14** | 3.5x — the update cost is amortised over 4 steps |
+| `--fast` | **~14** | same as above + 8 torch threads |
 | shrink net to 8/32/16+fc128 | no gain | at te=4 the bottleneck is per-step overhead, not the ops |
 | `bf16 autocast` | **14x slower** | this CPU has no AVX512-BF16; do not use |
 
-The GUI used to be capped at `--fps` steps per second by a fixed "1 step per frame" rule; it now spends up to 80% of each frame doing steps and still redraws once per frame, which took a live GUI session from ~6 to ~28 steps/s.
+Methodology warning: short runs (600–1500 steps) overstate throughput 5–6x because a large share of those intervals predates the replay buffer filling, so no gradient step happens. The numbers above are steady-state, measured over intervals that are entirely inside training. Torch only keeps ~3 threads busy at batch 64, so raising `--threads` buys little; the GUI redraws once per frame regardless, at ~20–28 steps/s.
 
 Trade-off: larger `--train-every` means fewer updates per unit of experience. 4 is the common DQN choice (Atari DQN updates once per 4 frames); 1 is "one update per action".
 
@@ -267,13 +267,13 @@ CPU 实测端到端 **12 步/秒**（GRU 256、batch 64），无状态的 `cnn3`
 
 | 配置 | 步/秒 | 说明 |
 | --- | --- | --- |
-| `--train-every 1`（默认） | **23** | 每个环境步都做一次完整更新 |
-| `--train-every 4` | **85** | 3.7 倍 —— 一次更新的成本摊到 4 步上 |
-| `--fast` | **87** | 上面那条 + 8 个 torch 线程 |
+| `--train-every 1`（默认） | **~4** | 每个环境步都做一次完整更新 |
+| `--train-every 4` | **~14** | 3.5 倍 —— 一次更新的成本摊到 4 步上 |
+| `--fast` | **~14** | 上面那条 + 8 个 torch 线程 |
 | 把网络缩到 8/32/16+fc128 | 无收益 | te=4 时瓶颈是每步固定开销，不是算子 |
 | `bf16 自动混合精度` | **慢 14 倍** | 这台 CPU 没有 AVX512-BF16，别开 |
 
-GUI 原来的吞吐被"每帧 1 步"死锁在 `--fps` 上限；现在每帧用掉最多 80% 的时间预算尽量多走，但仍然只重绘一次 —— 实测界面从约 6 步/秒提升到约 28 步/秒。
+测法警告：600~1500 步的短跑会把吞吐虚高 5~6 倍，因为那段区间里回放池还没攒够 64 条，相当一部分步根本没做梯度更新。上表是稳态数据，区间完全落在训练中。batch 64 下 torch 只跑得满约 3 个线程，所以加 `--threads` 收益很小；界面每帧只重绘一次，实测约 20~28 步/秒。
 
 代价：`--train-every` 越大，单位经验得到的更新次数越少。4 是 DQN 的常见选择（Atari DQN 每 4 帧更新一次）；1 等于"每个动作都学一次"。
 

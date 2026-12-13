@@ -410,7 +410,7 @@ class DQNAgent:
         os.replace(tmp, path)
 
     # 从存档恢复: 先校验形状, 再原地写权重, 最后对齐 target 并接上训练进度
-    def load(self, path: str) -> None:
+    def load(self, path: str, lr_override: float | None = None) -> None:
         data = np.load(path)
         # 老权重没有 obs_shape, 跳过检查 (信任调用方给的 spec); 新权重一律校验,
         # 免得把别的环境训练出来的权重静默灌进一个形状碰巧能广播的网络里。
@@ -445,9 +445,11 @@ class DQNAgent:
             self.env_steps = int(data["env_steps"])
         if "updates" in data:
             self.updates = int(data["updates"])
+        存档里lr = None
         if "schedule" in data:
             # 顺序必须与 save 里打包的顺序完全一致: lr, gamma, n_step, eps_start, eps_end, eps_decay
             lr, gamma, n_step, eps_start, eps_end, eps_decay = [float(v) for v in data["schedule"]]
+            存档里lr = lr
             if self.opt is None:  # torch 后端: 改它自己 Adam 的参数组
                 for g in self.online.opt.param_groups:
                     g["lr"] = lr
@@ -456,3 +458,12 @@ class DQNAgent:
             self.gamma = gamma
             self.n_step = max(1, int(n_step))
             self.eps_start, self.eps_end, self.eps_decay = eps_start, eps_end, max(1, int(eps_decay))
+        # 命令行显式给的 lr 优先于存档里的 schedule；否则"续训换学习率"永远做不到
+        if lr_override is not None:
+            if self.opt is None:
+                for g in self.online.opt.param_groups:
+                    g["lr"] = float(lr_override)
+            else:
+                self.opt.lr = float(lr_override)
+            self.lr = float(lr_override)
+            print(f"[续训] 学习率按命令行覆盖: {存档里lr if 存档里lr else '?'} -> {float(lr_override):g}")

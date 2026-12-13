@@ -73,7 +73,7 @@ def parse_args():
                    help="numpy=手写反向(纯 CPU); torch=PyTorch(可用 GPU)")
     p.add_argument("--device", default="auto", help="torch 后端用: auto/cpu/cuda/dml")
     p.add_argument("--c1", type=int, default=16, help="CNN 第一层卷积通道数")
-    p.add_argument("--c2", type=int, default=32, help="CNN 第二层卷积通道数")
+    p.add_argument("--c2", type=int, default=64, help="CNN 第二层卷积通道数 (与界面训练对齐)")
     p.add_argument("--c3", type=int, default=32, help="cnn3 第三层卷积通道数")
     p.add_argument("--fc", type=int, default=256, help="CNN 全连接宽度; 0 = 展平后直接出 Q 值")
     p.add_argument("--gru", type=int, default=256, help="GRU 隐藏维度 (仅 --policy cnn_gru)")
@@ -314,7 +314,11 @@ def main():
     if getattr(args, "resume", False):
         ck = os.path.join(args.out, "last.npz")
         if os.path.exists(ck):
-            agent.load(ck)
+            # 只有用户显式改了 --lr 才覆盖存档里的调度, 否则保持"续训不改变既有配方"
+            lr_override = None
+            if args.lr != parser_defaults.get("lr"):
+                lr_override = args.lr
+            agent.load(ck, lr_override=lr_override)
             start_step = agent.env_steps
             # 吞吐统计的基准也要跟着挪: 否则续训的第一条日志会把
             # "0 -> 150000" 这一整段步数当成一个区间的步数, 打出 1580 it/s 这种不可能的数

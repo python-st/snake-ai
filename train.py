@@ -465,6 +465,9 @@ def main():
                 f"{sps:6.0f} 步/秒",
                 flush=True,
             )
+            # 每个日志点都落盘一次: 否则 log.csv 要等到下一个评估点才更新, 长跑时
+            # check_run.py 看到的进度会比日志落后一整个 eval_every (实测 10 万步 ≈ 27 分钟)。
+            flush_log()
 
         # 评估点: 周期性一次 + 训练末尾一次, 保证曲线终点一定有红点
         if step % args.eval_every == 0 or step == args.steps:

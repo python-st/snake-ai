@@ -229,9 +229,6 @@ def main():
     args = parse_args()
     os.makedirs(args.out, exist_ok=True)
     csv_path = os.path.join(args.out, "log.csv")
-    # 先把配方落盘: 之后无论怎么中断, 这次 run 的超参都还能查回来
-    with open(os.path.join(args.out, "config.json"), "w", encoding="utf-8") as f:
-        json.dump(vars(args), f, ensure_ascii=False, indent=2)
 
     # TensorBoard 是可选的: 没装就让训练照跑, 只打一行提醒
     writer = None
@@ -346,9 +343,22 @@ def main():
         else:
             print(f"[续训] 没找到 {ck}，当作从零开始")
 
+    # 配方落盘: 必须在 --fast 覆盖之后、续训恢复之后写, 否则记的是"改之前"的值。
+    # 实测踩过: 一批 --fast 实验的 config.json 写着 train-every 1, 存档里 updates/env_steps 却是 1/4,
+    # 拿这份 config 根本复现不出来 —— 而 config.json 的全部意义就是复现。
+    # 续训不覆盖原始配方: config.json 记的是这次 run 开局时的样子, 续训只是它的续集, 另存一份。
+    配方 = vars(args).copy()
+    配方["start_step"] = int(start_step)          # 本次从第几步开始 (0 = 从零)
+    配方["total_steps"] = int(start_step + args.steps)  # 跑完后的总步数, 比"本次预算"更能说明这是一段什么
+    cfg_path = os.path.join(args.out, "config.json")
+    if getattr(args, "resume", False) and os.path.exists(cfg_path):
+        cfg_path = os.path.join(args.out, "config.resume.json")
+    with open(cfg_path, "w", encoding="utf-8") as f:
+        json.dump(配方, f, ensure_ascii=False, indent=2)
+
     # 起始横幅把"策略/观测形状/学习率/预算/输出目录"打出来, 隔很久翻日志也能一眼认出这份曲线是什么配方
     print(f"[启动] 策略={args.policy} 观测={env.obs_shape} 学习率={args.lr} "
-          f"预算={args.steps} 步  输出={args.out}")
+          f"本次 {args.steps} 步（到第 {start_step + args.steps} 步）  输出={args.out}")
     # step 是 1-based 的环境步数: 后面所有 step % N 的周期判断都依赖它,
     # 也让 agent.epsilon(step) 的语义直观 (第几步就走多少退火)。
     for step in range(start_step + 1, start_step + args.steps + 1):

@@ -321,7 +321,7 @@ def main():
             # "0 -> 150000" 这一整段步数当成一个区间的步数, 打出 1580 it/s 这种不可能的数
             last_total = float(start_step)
             t0 = time.time()
-            print(f"[续训] {ck}：从第 {start_step} 步接着练，探索率 {agent.epsilon(start_step):.3f}")
+            print(f"[续训] {ck}：从第 {start_step} 步接着练，探索率 {agent.epsilon(start_step):.1%}")
             # 历史最佳分必须跨续训保留。best_eval 若从 -1e9 重来, 续训后的第一次评估不管多差都会
             # 判成"刷新", 直接把之前更好的 best.npz 覆盖掉 (实测: 1.2 分的存档被 0.65 覆盖)。
             # 不新增存档字段, 直接把 best.npz 装回来评估一遍, 它的分数就是历史最佳分。
@@ -425,7 +425,7 @@ def main():
                 writer.add_scalar("train/epsilon", eps, step)
                 writer.add_scalar("train/sps", sps, step)
             print(
-                f"第 {step:>7} 步  探索率 {eps:.3f}  百局均分 {row['train_score']}  "
+                f"第 {step:>7} 步  探索率 {eps:>5.1%}  百局均分 {row['train_score']}  "
                 f"损失 {row['loss']}  梯度范数 {row['grad_norm']}  Q均值 {row['mean_q']}  "
                 f"{sps:6.0f} 步/秒",
                 flush=True,
@@ -458,8 +458,8 @@ def main():
                 tag = "  *最佳*"
             print(
                 f"  [评估] 第 {step} 步  贪婪得分 {res['score']:.2f}（单局最高 {res['max_score']:.0f}）"
-                f"平均长度 {res['length']:.1f}  死因 撞墙/撞自己/吃毒果/超时 "
-                f"{res['wall']:.2f}/{res['self']:.2f}/{res['poison']:.2f}/{res['trunc']:.2f}{tag}",
+                f"平均长度 {res['length']:.1f}  死因 撞墙 {res['wall']:.0%} / 撞自己 {res['self']:.0%} / "
+                f"吃毒果 {res['poison']:.0%} / 超时 {res['trunc']:.0%}{tag}",
                 flush=True,
             )
             flush_log()

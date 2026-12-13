@@ -143,7 +143,8 @@ def main():
         steps_all.append(t)
         deaths.append(info.get("death") or ("trunc" if info.get("truncated") else "win"))
     print(f"BFS 基线 {args.episodes} 局: 平均 {np.mean(scores):.1f} 个果子 (最高 {max(scores)}), 平均 {np.mean(steps_all):.0f} 步")
-    print(f"死因: " + ", ".join(f"{d} {deaths.count(d)}" for d in set(deaths)))
+    print(f"死因: " + ", ".join(f"{d} {deaths.count(d)} 次 ({deaths.count(d) / len(deaths):.0%})"
+                                for d in set(deaths)))
 
 
 if __name__ == "__main__":

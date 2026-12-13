@@ -231,7 +231,7 @@ class LiveTrainer:
         # 恢复它才能让"达标奖励"接着旧门槛算, 而不是从 0 重新爬
         if "history_best" in st:
             self.env.set_history_best(int(st["history_best"]))
-        print(f"[续训] 已进行 {self.episodes} 回合，历史最高 {self.best}，探索率 {self.agent.epsilon():.3f}")
+        print(f"[续训] 已进行 {self.episodes} 回合，历史最高 {self.best}，探索率 {self.agent.epsilon():.1%}")
 
     def _build_ui(self):
         r = self.root
@@ -577,7 +577,7 @@ class LiveTrainer:
         self.hud.config(
             text=(f"{state}   得分 {self.env.score}  长度 {len(self.env.body)}  "
                   f"本局 {self.env.steps} 步   总步数 {self.total_steps:,}   回合 {self.episodes}   "
-                  f"ε {eps:.3f}   近50局均 {avg50:.1f}   最高 {self.best}\n"
+                  f"ε {eps:.1%}   近50局均 {avg50:.1f}   最高 {self.best}\n"
                   f"loss {loss:.4f}   Q均值 {self.last_q:.2f}   上局死因 {self.last_death}   "
                   f"{('不限速' if self.spf == 0 else f'速度 {self.spf} 步/帧')} ≈ {self.sps:.0f} 步/秒   回合/分 {self.epm:.1f}   "
                   f"({self.agent.policy.upper()} {self.env.obs_shape} {self.agent.backend}"

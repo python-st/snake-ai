@@ -23,5 +23,7 @@ for k in range(60):
 s = np.array(scores)
 print(f"分数: 平均 {s.mean():.1f} 中位数 {np.median(s):.0f} 最高 {s.max()} 最低 {s.min()} 标准差 {s.std():.1f}")
 print(f"分位: p10 {np.percentile(s,10):.0f} p50 {np.percentile(s,50):.0f} p90 {np.percentile(s,90):.0f}")
-print("死因:", {d: deaths.count(d) for d in set(deaths)})
+# 次数 + 占比一起打: 只看次数不知道"是普遍还是偶发", 只看占比不知道样本量
+print("死因:", {d: f"{deaths.count(d)} 次 {deaths.count(d) / len(deaths):.0%}"
+                for d in set(deaths)})
 print(f"死亡时身体长度: 平均 {np.mean(lens):.1f}; 步数: 平均 {np.mean(steps):.0f}")

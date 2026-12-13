@@ -325,6 +325,24 @@ def main():
             last_total = float(start_step)
             t0 = time.time()
             print(f"[续训] {ck}：从第 {start_step} 步接着练，探索率 {agent.epsilon(start_step):.3f}")
+            # 历史最佳分必须跨续训保留。best_eval 若从 -1e9 重来, 续训后的第一次评估不管多差都会
+            # 判成"刷新", 直接把之前更好的 best.npz 覆盖掉 (实测: 1.2 分的存档被 0.65 覆盖)。
+            # 不新增存档字段, 直接把 best.npz 装回来评估一遍, 它的分数就是历史最佳分。
+            bp = os.path.join(args.out, "best.npz")
+            if os.path.exists(bp):
+                try:
+                    # 评估会消耗探索用的 RNG 流; 快照/还原 bit generator, 让"续训"之后的随机序列
+                    # 与"没有 best.npz 时"完全一致 —— 否则同一个 seed 的续训结果取决于目录里有没有存档。
+                    rng_state = agent.rng.bit_generator.state
+                    agent.load(bp)
+                    best_eval = evaluate(agent, args, args.eval_episodes)["score"]
+                    agent.rng.bit_generator.state = rng_state
+                    agent.load(ck, lr_override=lr_override)  # best.npz 会带自己的进度字段, 这里拉回来
+                    print(f"[续训] 历史最佳分 {best_eval:.2f}（来自 best.npz），"
+                          f"续训后要超过它才会覆盖 best.npz")
+                except Exception as exc:  # 结构不兼容就当没有历史最佳, 别让续训本身起不来
+                    print(f"[续训] 读 best.npz 失败（{exc}），历史最佳分按 -inf 处理")
+                    best_eval = -1e9
         else:
             print(f"[续训] 没找到 {ck}，当作从零开始")
 

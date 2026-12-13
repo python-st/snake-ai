@@ -364,6 +364,50 @@ def check_launcher():
         assert p.returncode == 0, f"{名称}命令的参数 {脚本} 不接受: {p.stderr[-300:]}"
     print(f"      后台/界面两条命令共 {len(cmd)} 个 token, 参数全部被接受")
 
+
+@check("续训不丢历史最佳: 只有评估分超过 best.npz 才允许覆盖它")
+def resume_best_check():
+    # 复现过的 bug: --resume 时 best_eval 从 -1e9 重来, 续训后的第一次评估不管多差都算"刷新",
+    # 于是之前更好的 best.npz 被静默覆盖 (实测 1.2 分存档被 0.65 分覆盖)。
+    # 这里用两次真实 train.py 跑一遍, 断言契约: 首次续训评估 < 历史最佳时, best.npz 字节不变。
+    import re
+    import shutil
+    import subprocess
+    import sys
+
+    out = os.path.join("runs", "accept_best")
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out, exist_ok=True)
+    基准目录 = os.path.dirname(os.path.abspath(__file__))
+    基础 = [sys.executable, os.path.join(基准目录, "train.py"), "--policy", "mlp",
+            "--threads", "1", "--eval-episodes", "5", "--log-every", "100", "--out", out]
+
+    def 跑(extra):
+        p = subprocess.run(基础 + extra, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+        assert p.returncode == 0, f"train.py 退出码 {p.returncode}: {p.stderr[-400:]}"
+        return p.stdout
+
+    out1 = 跑(["--steps", "600", "--eval-every", "600"])
+    最佳1 = float(re.search(r"最佳贪婪评估得分 = ([\d.]+)", out1).group(1))
+    best = os.path.join(out, "best.npz")
+    assert os.path.exists(best), "第一次训练没有写出 best.npz"
+    快照 = open(best, "rb").read()
+
+    out2 = 跑(["--resume", "--steps", "600", "--eval-every", "300"])
+    历史 = re.search(r"历史最佳分 ([\d.]+)", out2)
+    assert 历史, f"续训没有恢复历史最佳分:\n{out2[-600:]}"
+    assert abs(float(历史.group(1)) - 最佳1) < 1e-6, (float(历史.group(1)), 最佳1)
+    各次 = [float(x) for x in re.findall(r"贪婪得分 ([\d.]+)", out2)]
+    assert 各次, f"续训期间一次评估都没发生:\n{out2[-600:]}"
+    if 各次[0] < 最佳1 - 1e-9:
+        assert open(best, "rb").read() == 快照, f"更差的评估 {各次[0]} 覆盖了最佳 {最佳1} 的 best.npz"
+        print(f"      历史最佳 {最佳1} > 续训首次评估 {各次[0]} -> best.npz 保持不变")
+    else:
+        assert open(best, "rb").read() != 快照, "评估刷新了却没写 best.npz"
+        print(f"      历史最佳 {最佳1} < 续训首次评估 {各次[0]} -> best.npz 正常刷新")
+
+
 def main():
     global MODEL
     argv = sys.argv[1:]

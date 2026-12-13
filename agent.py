@@ -445,16 +445,19 @@ class DQNAgent:
             self.env_steps = int(data["env_steps"])
         if "updates" in data:
             self.updates = int(data["updates"])
-        存档里lr = None
+        # 存档里的 lr 只用于下面那行提示文案; 真正生效的是 opt 的参数组
+        saved_lr = None
         if "schedule" in data:
             # 顺序必须与 save 里打包的顺序完全一致: lr, gamma, n_step, eps_start, eps_end, eps_decay
             lr, gamma, n_step, eps_start, eps_end, eps_decay = [float(v) for v in data["schedule"]]
-            存档里lr = lr
+            saved_lr = lr
             if self.opt is None:  # torch 后端: 改它自己 Adam 的参数组
                 for g in self.online.opt.param_groups:
                     g["lr"] = lr
             else:
                 self.opt.lr = lr
+            # 这里不能写 self.lr = lr: lr 是只读 property, 它的值就是从优化器参数组读出来的,
+            # 上面改完参数组, self.lr 已经同步了。
             self.gamma = gamma
             self.n_step = max(1, int(n_step))
             self.eps_start, self.eps_end, self.eps_decay = eps_start, eps_end, max(1, int(eps_decay))
@@ -465,5 +468,6 @@ class DQNAgent:
                     g["lr"] = float(lr_override)
             else:
                 self.opt.lr = float(lr_override)
-            self.lr = float(lr_override)
-            print(f"[续训] 学习率按命令行覆盖: {存档里lr if 存档里lr else '?'} -> {float(lr_override):g}")
+            # 同上: self.lr 是只读 property, 改优化器就等于改它。原来这里有一行 self.lr = ...,
+            # 但 lr 属性没有 setter, 走到这个分支会直接 AttributeError —— 所以"续训换学习率"从未真正跑通。
+            print(f"[续训] 学习率按命令行覆盖: {saved_lr if saved_lr else '?'} -> {float(lr_override):g}")

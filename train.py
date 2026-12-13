@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import time
 
@@ -24,6 +25,12 @@ def parse_args():
     p = argparse.ArgumentParser(description="Double DQN + 16x16 贪吃蛇")
     p.add_argument("--steps", type=int, default=150_000, help="总环境步数")
     p.add_argument("--lr", type=float, default=3e-4)
+    # 长跑用的学习率退火: 固定 lr 跑几百万步时 Q 会一直膨胀, 尾巴上评估来回震荡;
+    # 退火到一个小值能让它收敛下来。不给 --lr-final 就完全不退火, 老命令的行为不变。
+    p.add_argument("--lr-final", type=float, default=None,
+                   help="学习率退火终点; 不给则全程恒定 --lr")
+    p.add_argument("--lr-schedule", choices=["cosine", "linear"], default="cosine",
+                   help="退火曲线 (仅在给了 --lr-final 时生效)")
     p.add_argument("--gamma", type=float, default=0.99)
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--buffer-size", type=int, default=50_000)
@@ -367,14 +374,29 @@ def main():
     with open(cfg_path, "w", encoding="utf-8") as f:
         json.dump(配方, f, ensure_ascii=False, indent=2)
 
+    # 学习率退火: 从 args.lr 走到 args.lr_final, 按"本次这一段"的进度算。
+    # 续训重开也从 args.lr 重新走 —— 存档里的 lr 是上次退火到的中间值, 拿它当起点会让第二段一开始就太慢。
+    lr0 = float(args.lr)
+    lr1 = float(args.lr_final) if args.lr_final is not None else lr0
+    lr_txt = "" if args.lr_final is None else f"{lr0:g}→{lr1:g} ({args.lr_schedule})"
+
     # 起始横幅把"策略/观测形状/学习率/预算/输出目录"打出来, 隔很久翻日志也能一眼认出这份曲线是什么配方
-    print(f"[启动] 策略={args.policy} 观测={env.obs_shape} 学习率={args.lr} "
+    print(f"[启动] 策略={args.policy} 观测={env.obs_shape} 学习率={args.lr}"
+          f"{' 退火 ' + lr_txt if lr_txt else ''} "
           f"本次 {args.steps} 步（到第 {start_step + args.steps} 步）  输出={args.out}")
     # step 是 1-based 的环境步数: 后面所有 step % N 的周期判断都依赖它,
     # 也让 agent.epsilon(step) 的语义直观 (第几步就走多少退火)。
     for step in range(start_step + 1, start_step + args.steps + 1):
         # ε 随与环境交互的步数退火, 与 --train-every 无关
         eps = agent.epsilon(step)
+        # 学习率退火: 每步设一次, 代价只是一次浮点赋值
+        if args.lr_final is not None:
+            frac = min(1.0, max(0.0, (step - start_step) / max(1, args.steps)))
+            if args.lr_schedule == "cosine":
+                lr_now = lr1 + 0.5 * (lr0 - lr1) * (1.0 + math.cos(math.pi * frac))
+            else:
+                lr_now = lr0 + (lr1 - lr0) * frac
+            agent.set_lr(lr_now)
         a = agent.act(obs, eps)
         nobs, r, done, info = env.step(a)
         # ep_score 只是本局累计得分; 目前只累加不消费 (滑窗用的是局末的 info["score"]), 留着方便调试时看当前局进展
@@ -435,9 +457,11 @@ def main():
                     writer.add_scalar("train/score100", float(np.mean(recent)), step)
                 writer.add_scalar("train/epsilon", eps, step)
                 writer.add_scalar("train/sps", sps, step)
+            # 退火时才印学习率: 恒定 lr 的老 run 行格式保持不变, 长跑一眼能看到当前 lr
+            cur_lr = f"  学习率 {agent.lr:.1e}" if args.lr_final is not None else ""
             print(
                 f"第 {step:>7} 步  探索率 {eps:.1%}  百局均分 {row['train_score']}  "
-                f"损失 {row['loss']}  梯度范数 {row['grad_norm']}  Q均值 {row['mean_q']}  "
+                f"损失 {row['loss']}  梯度范数 {row['grad_norm']}  Q均值 {row['mean_q']}{cur_lr}  "
                 f"{sps:6.0f} 步/秒",
                 flush=True,
             )

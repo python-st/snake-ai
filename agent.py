@@ -230,6 +230,15 @@ class DQNAgent:
             return float(self.online.opt.param_groups[0]["lr"])
         return self.opt.lr
 
+    # 改学习率: torch 后端改它自己 Adam 的参数组, NumPy 后端改 Adam.lr。
+    # 长跑的学习率退火每步都会调它, 所以必须两边都覆盖到。
+    def set_lr(self, lr: float) -> None:
+        if self.opt is None:
+            for g in self.online.opt.param_groups:
+                g["lr"] = float(lr)
+        else:
+            self.opt.lr = float(lr)
+
     # 线性退火: eps_start + min(1, t/eps_decay) * (eps_end - eps_start)。
     # min(1, ...) 是关键: 退火走完就永久停在 eps_end, 不会继续往下把探索量压成负数。
     # 不传 env_steps 就用内部计数 (续训后是存档恢复的值); train.py 传的是 1-based 循环步, 最多差 1 步, 不影响曲线。
